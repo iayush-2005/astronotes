@@ -1,0 +1,14 @@
+// Project settings for Zed: point rust-analyzer at the engine crate.
+{
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "linkedProjects": ["engine/Cargo.toml"],
+        "cargo": { "allTargets": true }
+      }
+    }
+  },
+  "format_on_save": "on",
+  "tab_size": 2,
+  "languages": { "Rust": { "tab_size": 4 } }
+}

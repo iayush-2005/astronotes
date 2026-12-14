@@ -1,0 +1,84 @@
+# Builds the Rust engine to WebAssembly and publishes the site to GitHub Pages.
+# One-time setup: repo Settings → Pages → Source: "GitHub Actions".
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Playwright and test assets
+        run: |
+          pip install playwright==1.* numpy
+          python -m playwright install --with-deps chromium
+          mkdir -p /tmp/qa && cd /tmp/qa
+          npm pack axe-core@4.14.1 katex@0.19.1
+          mkdir axe k19 && tar xzf axe-core-4.14.1.tgz -C axe && tar xzf katex-0.19.1.tgz -C k19
+      - name: Run the QA suite (41 checks)
+        run: python qa/qa_suite.py /tmp/qa/k19/package/dist /tmp/qa/axe/package/axe.min.js
+
+  build:
+    needs: qa
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust with the WebAssembly target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Run the engine tests
+        run: cargo test --manifest-path engine/Cargo.toml --release
+
+      - name: Install wasm-bindgen CLI (same version as Cargo.lock)
+        run: |
+          V=$(grep -A1 'name = "wasm-bindgen"$' engine/Cargo.lock | grep version | cut -d'"' -f2)
+          cargo install wasm-bindgen-cli --version "$V" --locked
+
+      - name: Compile Rust to WebAssembly
+        run: |
+          cargo build --manifest-path engine/Cargo.toml --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --out-dir pkg \
+            engine/target/wasm32-unknown-unknown/release/astronotes_engine.wasm
+
+      - name: Collect site files
+        run: |
+          mkdir _site
+          cp index.html _site/
+          cp -r pkg _site/pkg
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

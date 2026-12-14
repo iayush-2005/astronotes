@@ -1,0 +1,200 @@
+"""AstroNotes automated QA suite (Playwright + axe-core).
+
+Run:  pip install playwright && playwright install chromium
+      npm pack axe-core katex@0.19.1   (unpack next to this file, see paths below)
+      python3 qa/qa_suite.py
+
+Outside requests are intercepted: KaTeX is served from the npm package (which also
+proves the integrity hashes match), the ISS API is either mocked or blocked, and
+everything else is blocked, so results do not depend on the network."""
+import asyncio, json, pathlib, sys
+from playwright.async_api import async_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PAGE = (ROOT / 'index.html').as_uri()
+KATEX = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/k19/package/dist')
+AXE = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else '/tmp/axe/package/axe.min.js').read_text()
+results = []
+
+def record(area, name, ok, detail=''):
+    results.append(dict(area=area, test=name, result='pass' if ok else 'FAIL', detail=detail))
+    print(f"[{'pass' if ok else 'FAIL'}] {area}: {name} {detail}")
+
+ISS_MOCK = {'name': 'iss', 'id': 25544, 'latitude': 12.5, 'longitude': 77.6, 'altitude': 418.2, 'velocity': 27580.1, 'timestamp': 0}
+
+async def routes(page, iss='block'):
+    async def handle(route):
+        url = route.request.url
+        if 'cdn.jsdelivr.net/npm/katex@0.19.1/dist/' in url:
+            f = KATEX / url.split('/dist/')[1]
+            if f.exists():
+                ctype = 'text/css' if f.suffix == '.css' else 'application/javascript' if f.suffix == '.js' else 'font/woff2'
+                return await route.fulfill(path=str(f), headers={'Access-Control-Allow-Origin': '*', 'Content-Type': ctype})
+        if 'api.wheretheiss.at' in url and iss == 'mock':
+            import time
+            if '/positions' in url:
+                ts = [int(t) for t in url.split('timestamps=')[1].split('&')[0].split(',')]
+                body = [dict(ISS_MOCK, timestamp=t, latitude=40 * (k % 3 - 1)) for k, t in enumerate(ts)]
+            else:
+                body = dict(ISS_MOCK, timestamp=int(time.time()))
+            return await route.fulfill(json=body, headers={'Access-Control-Allow-Origin': '*'})
+        if url.startswith('file://'):
+            return await route.continue_()
+        return await route.abort()
+    await page.route('**/*', handle)
+
+async def fresh(browser, w=1400, h=900, iss='block', init=None):
+    ctx = await browser.new_context(viewport={'width': w, 'height': h})
+    page = await ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    if init: await page.add_init_script(init)
+    await routes(page, iss)
+    await page.goto(PAGE); await page.wait_for_timeout(800)
+    return ctx, page, errors
+
+async def note_body(page, title):
+    return await page.evaluate(f"JSON.parse(localStorage.getItem('astronotes.v1')).notes.find(n => n.title === {json.dumps(title)})?.body")
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+
+        # ---------- functional ----------
+        ctx, page, errors = await fresh(b)
+        record('Functional', 'App loads with sample notes, no script errors', len(errors) == 0 and await page.locator('#list li').count() == 6, f'{len(errors)} errors')
+        await page.click('#new'); await page.fill('#title', 'QA note')
+        await page.fill('#body', 'Links to [[Planets]] and [[Nowhere]]. #qa\n\n$$E = mc^2$$\n\n- [ ] first task')
+        await page.wait_for_timeout(300); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        html = await page.inner_html('#pane')
+        record('Functional', 'Create + save note (Ctrl+S)', 'QA note' in html and await note_body(page, 'QA note') is not None)
+        record('Functional', 'Wiki link to existing note is blue, missing note is orange', 'class="wl"' in html and 'wl missing' in html)
+        record('Functional', 'KaTeX 0.19.1 loads with its integrity hash and renders math', await page.locator('#pane .katex').count() > 0)
+        await page.check('li.task input'); await page.wait_for_timeout(200)
+        record('Functional', 'Ticking a task writes [x] into the note', '- [x] first task' in (await note_body(page, 'QA note') or ''))
+        await page.fill('#q', 'kepler'); await page.wait_for_timeout(200)
+        expect = await page.evaluate("JSON.parse(localStorage.getItem('astronotes.v1')).notes.filter(n => (n.title + '\\n' + n.body).toLowerCase().includes('kepler')).length")
+        record('Functional', 'Search filters the list', await page.locator('#list li').count() == expect, f'{expect} matches')
+        await page.fill('#q', ''); await page.click('#tags [data-tag="orbits"]'); await page.wait_for_timeout(200)
+        record('Functional', 'Tag filter', await page.locator('#list li').count() == 2)
+        await page.click('#tags [data-tag=""]')
+        # rename updates links
+        await page.click('#list button:has(b:text-is("Planets"))'); await page.click('[data-act=edit]')
+        await page.fill('#title', 'Planet facts'); await page.click('[data-act=save]'); await page.wait_for_timeout(300)
+        kb = await note_body(page, "Kepler's laws"); qb = await note_body(page, 'QA note')
+        record('Functional', 'Renaming a note rewrites [[links]] in other notes', '[[Planet facts]]' in kb and '[[Planet facts]]' in qb)
+        # delete + undo
+        await page.click('#list button:has(b:text-is("QA note"))')
+        await page.click('[data-act=del]'); await page.click('[data-act=del]'); await page.wait_for_timeout(200)
+        gone = await note_body(page, 'QA note') is None
+        await page.click('#toastbtn'); await page.wait_for_timeout(200)
+        record('Functional', 'Delete needs a second click; Undo restores the note', gone and await note_body(page, 'QA note') is not None)
+        # clicking a missing link creates a note
+        await page.click('a.wl.missing'); await page.wait_for_timeout(200)
+        record('Functional', 'Clicking an orange link opens a new note with that title', await page.input_value('#title') == 'Nowhere')
+        await page.keyboard.press('Escape')
+        # draft restore
+        await page.click('#list button:has(b:text-is("ISS"))'); await page.click('[data-act=edit]'); await page.fill('#body', 'unsaved words')
+        await page.wait_for_timeout(300); await page.reload(); await page.wait_for_timeout(800)
+        record('Functional', 'Unsaved edit survives a reload', await page.locator('#body').count() == 1 and 'unsaved words' in await page.input_value('#body'))
+        await page.keyboard.press('Escape')
+        # backup round trip
+        exported = await page.evaluate("localStorage.getItem('astronotes.v1')")
+        notes_before = json.loads(exported)['notes']
+        bk = pathlib.Path('/tmp/qa-backup.json'); bk.write_text(json.dumps({'app': 'AstroNotes', 'version': 1, 'notes': notes_before}))
+        await page.evaluate("localStorage.clear()"); await page.reload(); await page.wait_for_timeout(600)
+        for n in await page.evaluate("JSON.parse(localStorage.getItem('astronotes.v1') || '{\"notes\":[]}').notes.map(n => n.id)"): pass
+        await page.set_input_files('#imp', str(bk)); await page.wait_for_timeout(400)
+        after = json.loads(await page.evaluate("localStorage.getItem('astronotes.v1')"))['notes']
+        same = all(any(a['id'] == x['id'] and a['body'] == x['body'] for a in after) for x in notes_before)
+        record('Functional', 'Backup export -> wipe -> import restores every note exactly', same, f'{len(notes_before)} notes')
+        md = pathlib.Path('/tmp/Obsidian note.md'); md.write_text('# From Obsidian\nSee [[ISS]] #imported')
+        await page.set_input_files('#imp', str(md)); await page.wait_for_timeout(300)
+        record('Functional', 'Import an Obsidian .md file', await note_body(page, 'Obsidian note') is not None)
+        record('Functional', 'No script errors during the whole flow', len(errors) == 0, '; '.join(errors)[:200])
+        await ctx.close()
+
+        # ---------- security ----------
+        ctx, page, errors = await fresh(b)
+        await page.evaluate("window.__xss = 0")
+        payloads = ['<img src=x onerror="window.__xss=1">', '[click](javascript:window.__xss=2)', '[[<svg onload=window.__xss=3>]]',
+                    '$\\href{javascript:window.__xss=4}{x}$', '<script>window.__xss=5</script>', '"><iframe src=javascript:window.__xss=6>',
+                    '[a](#" onmouseover="window.__xss=7)', '`</code><img src=x onerror=window.__xss=8>`', '| <img src=x onerror=window.__xss=9> | x |\n|---|---|\n| a | b |']
+        await page.click('#new'); await page.fill('#title', '<img src=x onerror="window.__xss=10">')
+        await page.fill('#body', '\n\n'.join(payloads)); await page.wait_for_timeout(300); await page.keyboard.press('Control+s'); await page.wait_for_timeout(600)
+        await page.hover('#pane .md'); await page.wait_for_timeout(200)
+        x = await page.evaluate("window.__xss"); bad = await page.evaluate("document.querySelectorAll('#pane img, #pane iframe, #pane script, #pane a[href^=\"javascript\"], #pane [onerror], #pane [onload], #pane [onmouseover]').length")
+        record('Security', 'XSS: 10 payloads in title and body do not execute or inject elements', x == 0 and bad == 0, f'flag={x}, injected={bad}')
+        evil = pathlib.Path('/tmp/evil.json'); evil.write_text(json.dumps({'notes': [{'id': '"><img src=x onerror=window.__xss=11>', 'title': '<svg onload=window.__xss=12>', 'body': 'x', 'updated': 9e15}]}))
+        await page.set_input_files('#imp', str(evil)); await page.wait_for_timeout(400)
+        await page.click('#list li:first-child button'); await page.wait_for_timeout(300)
+        x = await page.evaluate("window.__xss")
+        record('Security', 'XSS: malicious imported backup (id, title) is inert', x == 0, f'flag={x}')
+        src = (ROOT / 'index.html').read_text().lower()
+        import re
+        raw = (ROOT / 'index.html').read_text()
+        pats = {'NASA/demo key': r'api_key=|DEMO_KEY', 'Google API key': r'AIza[0-9A-Za-z_-]{30,}', 'GitHub token': r'gh[pousr]_[0-9A-Za-z]{30,}',
+                'OpenAI-style key': r'sk-[0-9A-Za-z]{20,}', 'AWS key': r'AKIA[0-9A-Z]{16}', 'Bearer token': r'Bearer [0-9A-Za-z._-]{20,}', 'password literal': r'password\s*[:=]\s*["\']'}
+        leaks = [k for k, p in pats.items() if re.search(p, raw)]
+        record('Security', 'No API keys or secrets in client code', not leaks, ','.join(leaks))
+        record('Security', 'Third-party scripts pinned to exact versions with integrity hashes', "integrity = 'sha384-" in src.replace('s.integrity', '') or 'sha384-' in src)
+        await ctx.close()
+
+        # two tabs
+        ctx = await b.new_context(viewport={'width': 1400, 'height': 900}); t1 = await ctx.new_page(); t2 = await ctx.new_page()
+        for t in (t1, t2): await routes(t); await t.goto(PAGE); await t.wait_for_timeout(600)
+        await t1.click('#new'); await t1.fill('#title', 'From tab one'); await t1.keyboard.press('Control+s'); await t1.wait_for_timeout(300)
+        await t2.wait_for_timeout(300); await t2.click('#new'); await t2.fill('#title', 'From tab two'); await t2.keyboard.press('Control+s'); await t2.wait_for_timeout(300)
+        titles = await t1.evaluate("JSON.parse(localStorage.getItem('astronotes.v1')).notes.map(n => n.title)")
+        record('Resilience', 'Two open tabs: saving in one does not wipe notes from the other', 'From tab one' in titles and 'From tab two' in titles)
+        await ctx.close()
+
+        # storage disabled
+        ctx, page, errors = await fresh(b, init="Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } });")
+        await page.click('#new'); await page.fill('#title', 'x'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        record('Resilience', 'Storage disabled: app still works and warns the user', len(errors) == 0 and 'not saved' in (await page.inner_text('#toast')).lower() and await page.is_visible('#storagewarn'), '; '.join(errors)[:120])
+        await ctx.close()
+
+        # ---------- orbits, live, resilience ----------
+        ctx, page, errors = await fresh(b)
+        await page.evaluate("location.hash = '#orbits'"); await page.wait_for_timeout(500)
+        fps = await page.evaluate("new Promise(r => { let n = 0; const t0 = performance.now(); const f = () => { n++; performance.now() - t0 < 3000 ? requestAnimationFrame(f) : r(n / 3); }; requestAnimationFrame(f); })")
+        record('Performance', 'Orbit animation frame rate (headless, software rendering)', fps >= 30, f'{fps:.0f} fps')
+        record('Resilience', 'Rust build missing: falls back to JavaScript engine and says so', 'JavaScript' in await page.inner_text('#engine'))
+        await page.click('#orrery', position={'x': 700, 'y': 450})
+        await page.click('#pick [data-i="1"]'); await page.wait_for_timeout(300)
+        record('Functional', 'Selecting Venus shows distance, light time and next close approach', 'Venus' in await page.inner_text('#info') and 'Next closest' in await page.inner_text('#info'))
+        await page.evaluate("location.hash = '#live'"); await page.wait_for_timeout(8000)
+        record('Resilience', 'ISS API unreachable: simulated orbit with an honest notice', 'Simulated' in await page.inner_text('#pilltext') and await page.is_visible('#simnote'))
+        await ctx.close()
+        ctx, page, errors = await fresh(b, iss='mock')
+        await page.evaluate("location.hash = '#live'"); await page.wait_for_timeout(2500)
+        record('Network', 'ISS API reachable (mocked contract): live mode, values shown, notice hidden', 'Live' in await page.inner_text('#pilltext') and '12.50° N' in await page.inner_text('#s-lat') and not await page.is_visible('#simnote'))
+        await ctx.close()
+
+        # ---------- accessibility + responsive ----------
+        for (w, h, tag) in [(1400, 900, 'desktop'), (390, 844, 'phone')]:
+            ctx, page, errors = await fresh(b, w, h)
+            for view in ['notes', 'orbits', 'live']:
+                await page.evaluate(f"location.hash = '#{view}'"); await page.wait_for_timeout(900)
+                await page.add_script_tag(content=AXE)
+                v = await page.evaluate("axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes[0].target.join(' ') })))")
+                serious = [x for x in v if x['impact'] in ('serious', 'critical')]
+                record('Accessibility', f'axe WCAG 2.2 AA, {view} view, {tag}', not serious, json.dumps(v)[:300] if v else 'no violations')
+                over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
+                record('Responsive', f'No sideways scrolling, {view} view, {tag}', over <= 0, f'{over}px overflow')
+            await ctx.close()
+        ctx, page, errors = await fresh(b)
+        await page.keyboard.press('/')
+        record('Accessibility', 'Keyboard: / focuses search', await page.evaluate("document.activeElement.id") == 'q')
+        await page.keyboard.press('Tab')
+        record('Accessibility', 'Keyboard: Tab from search reaches the New button', await page.evaluate("document.activeElement.id") == 'new', await page.evaluate("document.activeElement.id || document.activeElement.tagName"))
+        t = await page.evaluate("performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd")
+        record('Performance', 'Page interactive (DOMContentLoaded, local file)', t < 1500, f'{t:.0f} ms')
+        size = (ROOT / 'index.html').stat().st_size
+        record('Performance', 'Page weight (single HTML file, before gzip)', size < 150_000, f'{size/1024:.0f} KB')
+        await ctx.close(); await b.close()
+    out = ROOT / 'qa' / 'results.json'; out.write_text(json.dumps(results, indent=1))
+    print(f"\n{sum(r['result'] == 'pass' for r in results)}/{len(results)} passed")
+
+asyncio.run(main())

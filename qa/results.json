@@ -1,0 +1,248 @@
+[
+ {
+  "area": "Functional",
+  "test": "App loads with sample notes, no script errors",
+  "result": "pass",
+  "detail": "0 errors"
+ },
+ {
+  "area": "Functional",
+  "test": "Create + save note (Ctrl+S)",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Wiki link to existing note is blue, missing note is orange",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "KaTeX 0.19.1 loads with its integrity hash and renders math",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Ticking a task writes [x] into the note",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Search filters the list",
+  "result": "pass",
+  "detail": "3 matches"
+ },
+ {
+  "area": "Functional",
+  "test": "Tag filter",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Renaming a note rewrites [[links]] in other notes",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Delete needs a second click; Undo restores the note",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Clicking an orange link opens a new note with that title",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Unsaved edit survives a reload",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Backup export -> wipe -> import restores every note exactly",
+  "result": "pass",
+  "detail": "7 notes"
+ },
+ {
+  "area": "Functional",
+  "test": "Import an Obsidian .md file",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "No script errors during the whole flow",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Security",
+  "test": "XSS: 10 payloads in title and body do not execute or inject elements",
+  "result": "pass",
+  "detail": "flag=0, injected=0"
+ },
+ {
+  "area": "Security",
+  "test": "XSS: malicious imported backup (id, title) is inert",
+  "result": "pass",
+  "detail": "flag=0"
+ },
+ {
+  "area": "Security",
+  "test": "No API keys or secrets in client code",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Security",
+  "test": "Third-party scripts pinned to exact versions with integrity hashes",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Resilience",
+  "test": "Two open tabs: saving in one does not wipe notes from the other",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Resilience",
+  "test": "Storage disabled: app still works and warns the user",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Performance",
+  "test": "Orbit animation frame rate (headless, software rendering)",
+  "result": "pass",
+  "detail": "60 fps"
+ },
+ {
+  "area": "Resilience",
+  "test": "Rust build missing: falls back to JavaScript engine and says so",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
+  "test": "Selecting Venus shows distance, light time and next close approach",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Resilience",
+  "test": "ISS API unreachable: simulated orbit with an honest notice",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Network",
+  "test": "ISS API reachable (mocked contract): live mode, values shown, notice hidden",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Accessibility",
+  "test": "axe WCAG 2.2 AA, notes view, desktop",
+  "result": "pass",
+  "detail": "no violations"
+ },
+ {
+  "area": "Responsive",
+  "test": "No sideways scrolling, notes view, desktop",
+  "result": "pass",
+  "detail": "0px overflow"
+ },
+ {
+  "area": "Accessibility",
+  "test": "axe WCAG 2.2 AA, orbits view, desktop",
+  "result": "pass",
+  "detail": "no violations"
+ },
+ {
+  "area": "Responsive",
+  "test": "No sideways scrolling, orbits view, desktop",
+  "result": "pass",
+  "detail": "0px overflow"
+ },
+ {
+  "area": "Accessibility",
+  "test": "axe WCAG 2.2 AA, live view, desktop",
+  "result": "pass",
+  "detail": "no violations"
+ },
+ {
+  "area": "Responsive",
+  "test": "No sideways scrolling, live view, desktop",
+  "result": "pass",
+  "detail": "0px overflow"
+ },
+ {
+  "area": "Accessibility",
+  "test": "axe WCAG 2.2 AA, notes view, phone",
+  "result": "pass",
+  "detail": "no violations"
+ },
+ {
+  "area": "Responsive",
+  "test": "No sideways scrolling, notes view, phone",
+  "result": "pass",
+  "detail": "0px overflow"
+ },
+ {
+  "area": "Accessibility",
+  "test": "axe WCAG 2.2 AA, orbits view, phone",
+  "result": "pass",
+  "detail": "no violations"
+ },
+ {
+  "area": "Responsive",
+  "test": "No sideways scrolling, orbits view, phone",
+  "result": "pass",
+  "detail": "0px overflow"
+ },
+ {
+  "area": "Accessibility",
+  "test": "axe WCAG 2.2 AA, live view, phone",
+  "result": "pass",
+  "detail": "no violations"
+ },
+ {
+  "area": "Responsive",
+  "test": "No sideways scrolling, live view, phone",
+  "result": "pass",
+  "detail": "0px overflow"
+ },
+ {
+  "area": "Accessibility",
+  "test": "Keyboard: / focuses search",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Accessibility",
+  "test": "Keyboard: Tab from search reaches the New button",
+  "result": "pass",
+  "detail": "new"
+ },
+ {
+  "area": "Performance",
+  "test": "Page interactive (DOMContentLoaded, local file)",
+  "result": "pass",
+  "detail": "93 ms"
+ },
+ {
+  "area": "Performance",
+  "test": "Page weight (single HTML file, before gzip)",
+  "result": "pass",
+  "detail": "63 KB"
+ }
+]

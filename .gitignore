@@ -1,0 +1,9 @@
+engine/target/
+pkg/
+_site/
+.env
+.DS_Store
+.venv/
+.qa-assets/
+qa/accuracy/data/
+__pycache__/

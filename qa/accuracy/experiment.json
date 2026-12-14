@@ -1,0 +1,34 @@
+{
+ "Jupiter": {
+  "K": 5.0,
+  "alpha": 0.0001,
+  "n_features": 123.0,
+  "val_rmse": 0.0032998223437683974,
+  "cv_mean": 0.0010477813036809075,
+  "cv_sd": 0.0005577814077266433,
+  "test_lon_rmse_before": 0.05409601967047747,
+  "test_lon_rmse_after": 0.004101080321859431,
+  "test_sky_p95_before": 0.11542590712737588,
+  "test_sky_p95_after": 0.010107588599840197,
+  "test_sky_p95_vs_AE_before": 0.10965116124265058,
+  "test_sky_p95_vs_AE_after": 0.014675153411585642,
+  "far_sky_p95_before": 0.14372341245122372,
+  "far_sky_p95_after": 0.09906090923645489
+ },
+ "Saturn": {
+  "K": 2.0,
+  "alpha": 10.0,
+  "n_features": 27.0,
+  "val_rmse": 0.013251832349923439,
+  "cv_mean": 0.027178279019859752,
+  "cv_sd": 0.01726418737909501,
+  "test_lon_rmse_before": 0.0978123783817332,
+  "test_lon_rmse_after": 0.047545528128161874,
+  "test_sky_p95_before": 0.16822152071253443,
+  "test_sky_p95_after": 0.08883683027236716,
+  "test_sky_p95_vs_AE_before": 0.154722783262792,
+  "test_sky_p95_vs_AE_after": 0.09081566966387368,
+  "far_sky_p95_before": 0.44271141583077983,
+  "far_sky_p95_after": 0.844120569445996
+ }
+}

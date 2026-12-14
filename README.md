@@ -6,11 +6,14 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 
 | Path | What it is |
 | --- | --- |
-| `index.html` | The whole web app: notes, orbit model, live ISS tracker, charts |
+| `index.html` | The web app: notes, orbit model, live ISS tracker, charts, sync UI |
+| `config.js` | Your Google OAuth Client ID (public by design; empty = sync off) |
+| `sync-core.js` | Pure merge logic for sync: per-note, deletions, conflict copies |
 | `engine/` | Rust crate: Kepler solver and planet positions, exported to JS with `wasm-bindgen` |
 | `engine/examples/dump.rs` | Prints positions for one date, handy for checking Rust against JS |
 | `.github/workflows/deploy.yml` | Runs the QA suite, tests the Rust, compiles it to WebAssembly, publishes to GitHub Pages |
-| `qa/qa_suite.py` | 41 automated checks: functional, XSS, resilience, accessibility (axe), responsive, performance |
+| `qa/qa_suite.py` | 56 browser checks: functional, XSS, resilience, sync (fake Google + Drive), accessibility (axe), responsive, performance |
+| `qa/sync_core.test.js` | 13 unit tests for the sync merge (`node --test`) |
 | `qa/accuracy/` | Accuracy validation against ERFA and Astronomy Engine, plus the learned-correction experiment |
 
 ## Features (v1)
@@ -20,6 +23,7 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 - **Orbits:** all eight planets placed in 3D for any date from JPL's orbital elements and their rates, within 0.2° of reference ephemerides from 1800 to 2050; speed, reverse and scale controls; distance from Earth, light time, next close approach, and a 26-month distance chart.
 - **Live data:** ISS position every 5 s from `api.wheretheiss.at` (no key), ground track map and latitude chart. Falls back to a simulated orbit when the API can't be reached, and retries every minute.
 - **Backup:** download or copy all notes as JSON; import JSON or Obsidian `.md` files.
+- **Google Drive sync (optional):** sign in with Google and notes sync across devices through a private app folder in your own Drive. Turn it on by pasting a Google OAuth Client ID into `config.js` (runbook section 7).
 
 Notes are stored in your browser's `localStorage`. Back them up before clearing site data.
 
@@ -39,7 +43,7 @@ No Rust installed yet? You can still deploy: choose **Source: Deploy from a bran
 gh auth login               # one time: connect GitHub
 zed .                       # open the project; Alt+Shift+T lists the tasks in .zed/tasks.json
 make serve                  # build Rust to WebAssembly and serve at http://localhost:8000
-make check                  # Rust tests + 41 QA checks
+make check                  # Rust + sync unit tests + 56 browser checks
 make deploy MSG="message"   # test, commit, push, watch the GitHub Actions deploy
 ```
 
@@ -58,7 +62,8 @@ The engine exports five functions: `positions(jd)`, `positions3(jd)`, `orbit_pat
 ## Quality checks
 
 ```bash
-cargo test --manifest-path engine/Cargo.toml     # 5 unit tests
+cargo test --manifest-path engine/Cargo.toml     # 5 Rust unit tests
+node --test qa/sync_core.test.js                 # 13 sync merge tests
 python3 qa/qa_suite.py <katex dist dir> <axe.min.js>   # see the workflow for how CI fetches both
 ```
 
@@ -67,5 +72,4 @@ See `qa/accuracy/README.md` to re-run the accuracy validation.
 ## Next steps
 
 - Add NASA APIs (APOD, asteroids) through a Cloudflare Worker that holds the key; Workers can also be written in Rust with `workers-rs`.
-- Move notes to `notes/*.md` files in the repo so Obsidian can edit them.
 - Move more work into Rust: full-text search index, the Markdown parser (`pulldown-cmark`), or 3D orbits with inclination.

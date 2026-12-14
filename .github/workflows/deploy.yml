@@ -31,7 +31,9 @@ jobs:
           mkdir -p /tmp/qa && cd /tmp/qa
           npm pack axe-core@4.14.1 katex@0.19.1
           mkdir axe k19 && tar xzf axe-core-4.14.1.tgz -C axe && tar xzf katex-0.19.1.tgz -C k19
-      - name: Run the QA suite (41 checks)
+      - name: Sync merge unit tests
+        run: node --test qa/sync_core.test.js
+      - name: Run the QA suite (56 browser checks)
         run: python qa/qa_suite.py /tmp/qa/k19/package/dist /tmp/qa/axe/package/axe.min.js
 
   build:
@@ -66,7 +68,7 @@ jobs:
       - name: Collect site files
         run: |
           mkdir _site
-          cp index.html _site/
+          cp index.html config.js sync-core.js _site/
           cp -r pkg _site/pkg
 
       - uses: actions/upload-pages-artifact@v5

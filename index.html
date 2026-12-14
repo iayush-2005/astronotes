@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AstroNotes</title>
-<meta name="claude:search" content="AstroNotes is a personal astronomy notebook with linked Markdown notes, tags and search, plus an animated solar system orbit model and a live space station tracker with charts. It looks like a dark night-sky app with coral and ice-blue accents. Similar to Obsidian or a digital garden combined with an orrery.">
+<meta name="claude:search" content="AstroNotes is a personal astronomy notebook with linked Markdown notes, tags, search and optional Google Drive sync, plus an animated solar system orbit model and a live space station tracker with charts. It looks like a dark night-sky app with coral and ice-blue accents. Similar to Obsidian or a digital garden combined with an orrery.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono&display=swap">
 <style>
@@ -42,7 +42,7 @@ nav.tabs a[aria-current=page]{background:var(--panel2);color:var(--ink)}
     <a href="#orbits" data-view="orbits">Orbits</a>
     <a href="#live" data-view="live">Live data</a>
   </nav>
-  <span class="ver">v1 prototype</span>
+  <span class="ver">v1.2</span>
 </header>
 
 <style>
@@ -58,6 +58,11 @@ ul.list{list-style:none;margin:0;padding:0;overflow:auto;flex:1;display:flex;fle
 .list button:hover{background:#ffffff08}.list button[aria-current=true]{background:var(--panel2)}
 .list b{display:block;font-weight:600;font-size:15px}.list small{color:var(--mute);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
 .hint{color:var(--mute);font-size:13px;margin:0}
+.syncbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg);display:flex;flex-direction:column;gap:8px;font-size:14px}
+.syncbox .st{display:flex;align-items:center;gap:8px}.syncbox .st i{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
+.syncbox .st.ok i{background:var(--ok)}.syncbox .st.busy i{background:var(--ice)}.syncbox .st.warn i{background:var(--accent)}
+.syncbox .acts{display:flex;gap:6px;flex-wrap:wrap}.syncbox small{color:var(--mute);font-size:13px}
+.gbtn{background:#fff;color:#1f1f1f;border-color:#dadce0;font-weight:500}.gbtn:hover{border-color:#8ab4f8}
 .backup{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line);padding-top:12px}
 .note{padding:28px clamp(16px,4vw,48px) 64px;max-width:900px}
 .note-head{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
@@ -89,6 +94,7 @@ textarea#body{width:100%;min-height:62vh;font:15px/1.6 'IBM Plex Mono',monospace
 <main>
 <section id="v-notes" aria-label="Notes">
   <aside class="side">
+    <div class="syncbox" id="syncbox" aria-live="polite"></div>
     <div class="row">
       <input id="q" type="search" placeholder="Search notes  ( / )" aria-label="Search notes" autocomplete="off">
       <button class="btn primary" id="new" title="New note">New</button>
@@ -229,6 +235,8 @@ console.log(iss.latitude, iss.longitude, iss.altitude, iss.velocity);</pre>
 </style>
 <div class="toast" id="toast" role="status" hidden><span id="toastmsg"></span><button class="btn sm" id="toastbtn" hidden></button></div>
 
+<script src="config.js"></script>
+<script src="sync-core.js"></script>
 <script>
 {
 /* ---------- helpers ---------- */
@@ -607,15 +615,19 @@ The Geminid meteor shower peaks around 13–14 December each year. Best after mi
 }
 function save() {
   const ok = store.set(KEY, { version: 1, notes });
+  if (ok) scheduleSync();
   $('#storagewarn').hidden = ok;
   if (!ok) toast('Not saved: browser storage is off here, so changes vanish when you close the tab. Use Download backup.');
   return ok;
 }
 
+let tombs = store.get('astronotes.tombs', {});
+const saveTombs = () => store.set('astronotes.tombs', tombs);
+
 /* ---------- notes UI ---------- */
 const ui = store.get('astronotes.ui', {});
 let sel = ui.sel && notes.some(n => n.id === ui.sel) ? ui.sel : (notes[0] || {}).id;
-let editing = null, q = '', tagF = null, lastDeleted = null, minis = [];
+let editing = null, q = '', tagF = null, lastDeleted = null, minis = [], previewTimer = 0;
 
 function visible() {
   const ql = q.toLowerCase();
@@ -672,20 +684,24 @@ function renderEditor(pane) {
     <div class="editor"><textarea id="body" spellcheck="true" aria-label="Note text in Markdown">${esc(draft.body)}</textarea><div class="preview md" id="preview" aria-label="Preview"></div></div>
   </div>`;
   const upd = () => {
+    if (!editing || !$('#body')) return;            // editor already closed (saved or cancelled)
     editing.draft = { title: $('#title').value, body: $('#body').value };
     store.set('astronotes.draft', { id: sel, ...editing.draft });
     minis = [];
     $('#preview').innerHTML = md(editing.draft.body);
     mountEmbeds($('#preview'));
   };
-  let t; $('#body').addEventListener('input', () => { clearTimeout(t); t = setTimeout(upd, 150); });
+  clearTimeout(previewTimer);
+  $('#body').addEventListener('input', () => { clearTimeout(previewTimer); previewTimer = setTimeout(upd, 150); });
   $('#title').addEventListener('input', () => { editing.draft = { title: $('#title').value, body: $('#body').value }; store.set('astronotes.draft', { id: sel, ...editing.draft }); });
   $('#preview').innerHTML = md(draft.body); mountEmbeds($('#preview'));
   $('#body').focus();
 }
 function uniqueTitle(t, skipId) { let name = t.trim() || 'Untitled note', k = 2; while (notes.some(n => n.id !== skipId && n.title.toLowerCase() === name.toLowerCase())) name = `${t.trim() || 'Untitled note'} (${k++})`; return name; }
 function saveEdit() {
-  const n = notes.find(x => x.id === sel); if (!n || !editing) return;
+  if (!editing) return;
+  let n = notes.find(x => x.id === sel);
+  if (!n) { n = { id: sel, title: '', body: '', updated: 0 }; notes.push(n); }   // deleted on another device while being edited
   const title = uniqueTitle($('#title').value, n.id), body = $('#body').value, old = n.title;
   let relinked = 0;
   if (old.toLowerCase() !== title.toLowerCase()) {
@@ -693,13 +709,13 @@ function saveEdit() {
     notes.forEach(o => { if (o.id !== n.id && re.test(o.body)) { o.body = o.body.replace(re, (m, a) => `[[${title}${a || ''}]]`); relinked++; } });
   }
   Object.assign(n, { title, body, updated: Date.now() }); delete n.sample;
-  editing = null; store.del('astronotes.draft'); const ok = save(); renderSide(); renderPane();
+  clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); const ok = save(); renderSide(); renderPane();
   if (ok) toast(relinked ? `Saved. Updated links in ${relinked} other note${relinked > 1 ? 's' : ''}.` : 'Saved.');
 }
 function cancelEdit() {
   const n = notes.find(x => x.id === sel);
-  if (n && editing.fresh && !n.body.trim()) { notes = notes.filter(x => x !== n); sel = (visible()[0] || {}).id; save(); }
-  editing = null; store.del('astronotes.draft'); renderSide(); renderPane();
+  if (n && editing.fresh && !n.body.trim()) { tombs[n.id] = Date.now(); saveTombs(); notes = notes.filter(x => x !== n); sel = (visible()[0] || {}).id; save(); }
+  clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); renderSide(); renderPane();
 }
 function newNote(title = '') {
   const n = { id: uid(), title: uniqueTitle(title || 'Untitled note'), body: '', updated: Date.now() };
@@ -716,8 +732,9 @@ function delNote(btn) {
   if (Date.now() - delArmed > 3000) { delArmed = Date.now(); btn.textContent = 'Confirm delete'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Delete'; }, 3000); return; }
   const k = notes.findIndex(x => x.id === sel); if (k < 0) return;
   lastDeleted = { note: notes[k], index: k };
+  tombs[notes[k].id] = Date.now(); saveTombs();
   notes.splice(k, 1); save(); sel = (visible()[0] || {}).id; renderSide(); renderPane();
-  toast(`Deleted “${lastDeleted.note.title}”.`, 'Undo', () => { notes.splice(lastDeleted.index, 0, lastDeleted.note); save(); select(lastDeleted.note.id); });
+  toast(`Deleted “${lastDeleted.note.title}”.`, 'Undo', () => { const n = lastDeleted.note; delete tombs[n.id]; saveTombs(); n.updated = Date.now(); notes.splice(lastDeleted.index, 0, n); save(); select(n.id); });
 }
 
 $('#list').addEventListener('click', e => { const b = e.target.closest('button[data-id]'); if (b) select(b.dataset.id); });
@@ -746,7 +763,7 @@ document.addEventListener('keydown', e => {
 // Another tab saved: reload the notes so this tab never writes back a stale copy.
 addEventListener('storage', e => {
   if (e.key !== KEY || !e.newValue) return;
-  try { const d = JSON.parse(e.newValue); if (Array.isArray(d.notes)) { notes = d.notes; if (!notes.some(n => n.id === sel)) { sel = (notes[0] || {}).id; editing = null; } renderSide(); if (!editing) renderPane(); } } catch (err) {}
+  try { tombs = store.get('astronotes.tombs', {}); const d = JSON.parse(e.newValue); if (Array.isArray(d.notes)) { notes = d.notes; if (!notes.some(n => n.id === sel)) { sel = (notes[0] || {}).id; editing = null; } renderSide(); if (!editing) renderPane(); } } catch (err) {}
 });
 
 /* backup */
@@ -775,6 +792,139 @@ $('#imp').addEventListener('change', async e => {
   e.target.value = ''; save(); renderSide(); renderPane();
   toast(`Imported ${added} new note${added === 1 ? '' : 's'}${updated ? `, updated ${updated}` : ''}.`);
 });
+
+/* ---------- Google Drive sync ---------- */
+// Notes live in a hidden per-app folder in the user's own Drive (scope drive.appdata).
+// The access token stays in memory only; Google requires a click to get a new one.
+const CFG = window.ASTRONOTES_CONFIG || {};
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const SYNC_FILE = 'astronotes.json';
+let sync = Object.assign({ enabled: false, base: {}, fileId: null, last: 0 }, store.get('astronotes.sync', {}));
+let token = null, tokenExp = 0, tokenClient = null, syncing = false, again = false, syncTimer = 0, retryTimer = 0, expiryTimer = 0;
+let syncView = { state: 'unconfigured', detail: '' };
+const saveSync = () => store.set('astronotes.sync', sync);
+
+function renderSync(state, detail = '') {
+  syncView = { state, detail };
+  const box = $('#syncbox'), at = sync.last ? new Date(sync.last).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  const views = {
+    unconfigured: ['', 'Cloud sync is off', `<small>Add a Google Client ID in <code>config.js</code> to sync notes to Google Drive.</small>`],
+    unavailable: ['warn', 'Google sign-in could not load', `<small>${esc(detail || 'Blocked or offline.')}</small><div class="acts"><button class="btn sm" data-sync="load">Try again</button></div>`],
+    signedout: ['', 'Not syncing', `<div class="acts"><button class="btn sm gbtn" data-sync="signin">Sign in with Google</button></div><small>Keeps notes in a private folder in your Google Drive.</small>`],
+    reconnect: ['warn', 'Sync paused', `<div class="acts"><button class="btn sm gbtn" data-sync="signin">Reconnect</button><button class="btn sm ghost" data-sync="signout">Sign out</button></div><small>Google asks for a click about once an hour. Notes still save on this device.</small>`],
+    syncing: ['busy', 'Syncing…', ''],
+    synced: ['ok', `Synced${at ? ' at ' + at : ''}`, `<div class="acts"><button class="btn sm" data-sync="now">Sync now</button><button class="btn sm ghost" data-sync="signout">Sign out</button></div>`],
+    offline: ['warn', 'Offline', `<small>Changes are saved here and will sync when you are back online.</small><div class="acts"><button class="btn sm" data-sync="now">Retry</button></div>`],
+    error: ['warn', 'Sync problem', `<small>${esc(detail)}</small><div class="acts"><button class="btn sm" data-sync="now">Retry</button><button class="btn sm ghost" data-sync="signout">Sign out</button></div>`]
+  };
+  const [cls, title, extra] = views[state];
+  box.innerHTML = `<div class="st ${cls}"><i></i><b>${title}</b></div>${extra}`;
+}
+
+function initGoogle() {
+  if (!CFG.googleClientId) return renderSync('unconfigured');
+  renderSync('syncing', '');
+  loadScript('https://accounts.google.com/gsi/client').then(() => {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CFG.googleClientId, scope: SCOPE, callback: onToken,
+      error_callback: e => renderSync(token ? 'synced' : sync.enabled ? 'reconnect' : 'signedout', '') || (e && e.type === 'popup_failed_to_open' && toast('Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.'))
+    });
+    renderSync(sync.enabled ? 'reconnect' : 'signedout');
+  }).catch(() => renderSync('unavailable', 'This page cannot reach accounts.google.com. Notes still work on this device.'));
+}
+function signIn() {
+  if (!tokenClient) return initGoogle();
+  tokenClient.requestAccessToken({ prompt: sync.enabled ? '' : 'consent' });   // must run inside the click
+}
+function onToken(resp) {
+  if (!resp || resp.error) return renderSync(sync.enabled ? 'reconnect' : 'signedout');
+  if (!google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPE)) { renderSync('error', 'Google Drive permission was not granted, so notes cannot sync.'); return; }
+  token = resp.access_token; tokenExp = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
+  clearTimeout(expiryTimer); expiryTimer = setTimeout(() => { token = null; renderSync('reconnect'); }, Math.max(0, tokenExp - Date.now() - 60e3));
+  const first = !sync.enabled; sync.enabled = true; saveSync();
+  syncNow().then(() => first && toast('Sync is on. Notes now back up to your Google Drive.'));
+}
+function signOut() {
+  const t = token; token = null; clearTimeout(expiryTimer);
+  try { if (t && window.google) google.accounts.oauth2.revoke(t, () => {}); } catch (e) {}
+  sync = { enabled: false, base: {}, fileId: null, last: 0 }; saveSync();
+  renderSync(tokenClient ? 'signedout' : 'unconfigured');
+  toast('Signed out. Your notes stay on this device.');
+}
+
+async function drive(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { Authorization: `Bearer ${token}`, ...(opt.headers || {}) } });
+  if (r.status === 401 || r.status === 403) { const e = new Error('auth'); e.auth = r.status; throw e; }
+  if (r.status === 404) { const e = new Error('missing'); e.missing = true; throw e; }
+  if (!r.ok) throw new Error(`Google Drive answered ${r.status}`);
+  return r;
+}
+async function findFile() {
+  const q = encodeURIComponent(`name='${SYNC_FILE}' and trashed=false`);
+  const j = await (await drive(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id)&pageSize=1`)).json();
+  return (j.files && j.files[0] && j.files[0].id) || null;
+}
+async function upload(data, id) {
+  const body = JSON.stringify(data);
+  if (id) { await drive(`${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }); return id; }
+  const b = 'astronotes' + uid() + uid(), meta = { name: SYNC_FILE, parents: ['appDataFolder'], mimeType: 'application/json' };
+  const multipart = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+  return (await (await drive(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body: multipart })).json()).id;
+}
+
+function scheduleSync(delay = 2000) {
+  if (!token) return;
+  clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, delay);
+}
+async function syncNow() {
+  if (!token) { if (sync.enabled && CFG.googleClientId) renderSync(tokenClient ? 'reconnect' : syncView.state); return; }
+  if (syncing) { again = true; return; }
+  if (!navigator.onLine) return renderSync('offline');
+  syncing = true; clearTimeout(retryTimer); renderSync('syncing');
+  try {
+    let remoteRaw = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { if (!sync.fileId) sync.fileId = await findFile(); remoteRaw = sync.fileId ? await (await drive(`${DRIVE}/files/${encodeURIComponent(sync.fileId)}?alt=media`)).json() : null; break; }
+      catch (e) { if (e.missing && attempt === 0) { sync.fileId = null; continue; } throw e; }
+    }
+    const remote = AstroSync.cleanRemote(remoteRaw);
+    let local = notes.map(n => ({ id: n.id, title: n.title, body: n.body, updated: n.updated, sample: n.sample }));
+    const firstHere = !Object.keys(sync.base).length;
+    if (firstHere && remote.notes.length && local.every(n => n.sample)) local = [];   // a new device: don't copy the samples up
+    const res = AstroSync.merge({ local, remote: remote.notes, base: sync.base, localTombs: tombs, remoteTombs: remote.tombs });
+    const localChanged = !AstroSync.sameSet(notes, res.notes);
+    if (localChanged) {
+      notes = res.notes.map(n => { const old = local.find(o => o.id === n.id); return old && old.sample && old.updated === n.updated ? { ...n, sample: true } : n; });
+      store.set(KEY, { version: 1, notes });
+    }
+    tombs = res.tombs; saveTombs();
+    const remoteChanged = !sync.fileId || !AstroSync.sameSet(remote.notes, res.notes) || JSON.stringify(remote.tombs) !== JSON.stringify(res.tombs);
+    if (remoteChanged) sync.fileId = await upload({ app: 'AstroNotes', version: 1, savedAt: Date.now(), notes: res.notes.map(({ id, title, body, updated }) => ({ id, title, body, updated })), tombs: res.tombs }, sync.fileId);
+    sync.base = res.base; sync.last = Date.now(); saveSync();
+    if (localChanged) {
+      if (!notes.some(n => n.id === sel) && !editing) sel = (visible()[0] || notes[0] || {}).id;
+      renderSide(); if (!editing) renderPane();
+    }
+    if (res.conflicts.length) toast(`${res.conflicts.length} note${res.conflicts.length > 1 ? 's were' : ' was'} edited on two devices. Both versions are kept: look for “(conflict copy)”.`);
+    renderSync('synced');
+  } catch (e) {
+    if (e.auth) { token = null; renderSync('reconnect'); }
+    else if (!navigator.onLine || e instanceof TypeError) { renderSync('offline'); retryTimer = setTimeout(syncNow, 30000); }
+    else { renderSync('error', e.message || 'Unknown error'); retryTimer = setTimeout(syncNow, 60000); }
+  } finally {
+    syncing = false;
+    if (again) { again = false; scheduleSync(500); }
+  }
+}
+$('#syncbox').addEventListener('click', e => {
+  const b = e.target.closest('[data-sync]'); if (!b) return;
+  ({ signin: signIn, signout: signOut, now: syncNow, load: initGoogle })[b.dataset.sync]();
+});
+addEventListener('online', () => syncNow());
+addEventListener('offline', () => token && renderSync('offline'));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
+setInterval(() => { if (token && document.visibilityState === 'visible') syncNow(); }, 60000);
 
 /* ---------- orbits view ---------- */
 let psel = 3, scaleMode = 'compressed';
@@ -945,6 +1095,7 @@ function loop(t) {
   if (draft && notes.some(n => n.id === draft.id)) { sel = draft.id; editing = { draft: { title: draft.title, body: draft.body } }; renderSide(); renderPane(); toast('Restored your unsaved edit.'); }
   else renderPane();
   route();
+  initGoogle();
   setEngineBadge();
   requestAnimationFrame(loop);
   // KaTeX 0.19.1 from jsDelivr (a byte-for-byte mirror of npm), pinned with Subresource Integrity hashes

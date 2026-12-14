@@ -79,6 +79,12 @@
  },
  {
   "area": "Functional",
+  "test": "Typing then saving instantly leaves no error and no stale draft",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Functional",
   "test": "No script errors during the whole flow",
   "result": "pass",
   "detail": ""
@@ -146,6 +152,90 @@
  {
   "area": "Network",
   "test": "ISS API reachable (mocked contract): live mode, values shown, notice hidden",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Without a Client ID, sync is off and says how to turn it on",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "With a Client ID, a \"Sign in with Google\" button appears",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "First sign-in uploads all notes to the app folder in Drive",
+  "result": "pass",
+  "detail": "7 notes in Drive"
+ },
+ {
+  "area": "Sync",
+  "test": "Second device downloads them, without duplicating its own sample notes",
+  "result": "pass",
+  "detail": "7 notes"
+ },
+ {
+  "area": "Sync",
+  "test": "An edit on one device appears on the other (auto-sync 2 s after saving)",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Offline edits are kept and the status says Offline",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Same note edited on both devices: both versions kept, user told",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "A deletion spreads to the other device",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Expired Google access: sync pauses, one click on Reconnect resumes it",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Hostile or malformed notes from Drive are cleaned and cannot run code",
+  "result": "pass",
+  "detail": "flag=0, injected=0"
+ },
+ {
+  "area": "Sync",
+  "test": "Sign out revokes access and keeps notes on the device",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Closing the Google pop-up leaves the app usable",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "Only the app data folder is ever touched",
+  "result": "pass",
+  "detail": ""
+ },
+ {
+  "area": "Sync",
+  "test": "No script errors on either device",
   "result": "pass",
   "detail": ""
  },
@@ -237,12 +327,12 @@
   "area": "Performance",
   "test": "Page interactive (DOMContentLoaded, local file)",
   "result": "pass",
-  "detail": "88 ms"
+  "detail": "98 ms"
  },
  {
   "area": "Performance",
   "test": "Page weight (single HTML file, before gzip)",
   "result": "pass",
-  "detail": "63 KB"
+  "detail": "74 KB"
  }
 ]

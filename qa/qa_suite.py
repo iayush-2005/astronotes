@@ -22,9 +22,61 @@ def record(area, name, ok, detail=''):
 
 ISS_MOCK = {'name': 'iss', 'id': 25544, 'latitude': 12.5, 'longitude': 77.6, 'altitude': 418.2, 'velocity': 27580.1, 'timestamp': 0}
 
-async def routes(page, iss='block'):
+GIS_FAKE = '''
+window.__tokenCount = 0;
+window.google = { accounts: { oauth2: {
+  initTokenClient(cfg) { return { requestAccessToken(o) {
+    window.__lastPrompt = o && o.prompt;
+    if (window.__denyNext) { window.__denyNext = false; setTimeout(() => cfg.error_callback && cfg.error_callback({ type: 'popup_closed' }), 5); return; }
+    setTimeout(() => cfg.callback({ access_token: 'tok-' + (++window.__tokenCount), expires_in: 3599, scope: cfg.scope, token_type: 'Bearer' }), 5);
+  } }; },
+  hasGrantedAllScopes(r, ...s) { return s.every(x => (r.scope || '').split(' ').includes(x)); },
+  revoke(t, cb) { window.__revoked = t; cb && cb({ successful: true }); }
+} } };'''
+
+class FakeDrive:
+    """Just enough of the Drive v3 REST API (appDataFolder, multipart create, media update, download)."""
+    CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS'}
+    def __init__(self): self.files, self.fail, self.calls = {}, None, []
+    def content(self):
+        f = [v for v in self.files.values() if v['name'] == 'astronotes.json']
+        return json.loads(f[0]['body']) if f else None
+    async def handle(self, route):
+        from urllib.parse import urlparse, parse_qs
+        req = route.request; u = urlparse(req.url); m = req.method
+        if m == 'OPTIONS': return await route.fulfill(status=204, headers=self.CORS)
+        if self.fail == 'offline': return await route.abort('internetdisconnected')
+        self.calls.append((m, u.path))
+        if self.fail == 'auth' or not req.headers.get('authorization', '').startswith('Bearer tok-'):
+            return await route.fulfill(status=401, json={'error': {'code': 401}}, headers=self.CORS)
+        qs = parse_qs(u.query)
+        if m == 'GET' and u.path == '/drive/v3/files':
+            assert qs.get('spaces') == ['appDataFolder'], 'must only list the app data folder'
+            return await route.fulfill(json={'files': [{'id': k} for k, v in self.files.items() if v['name'] == 'astronotes.json']}, headers=self.CORS)
+        if m == 'GET' and u.path.startswith('/drive/v3/files/'):
+            fid = u.path.rsplit('/', 1)[1]
+            if fid not in self.files: return await route.fulfill(status=404, json={}, headers=self.CORS)
+            return await route.fulfill(body=self.files[fid]['body'], content_type='application/json', headers=self.CORS)
+        if m == 'POST' and u.path == '/upload/drive/v3/files':
+            boundary = req.headers['content-type'].split('boundary=')[1]
+            parts = [p.split('\r\n\r\n', 1)[1].rsplit('\r\n', 1)[0] for p in req.post_data.split('--' + boundary)[1:-1]]
+            meta = json.loads(parts[0]); assert meta['parents'] == ['appDataFolder']
+            fid = f'file{len(self.files) + 1}'; self.files[fid] = {'name': meta['name'], 'body': parts[1]}
+            return await route.fulfill(json={'id': fid}, headers=self.CORS)
+        if m == 'PATCH' and u.path.startswith('/upload/drive/v3/files/'):
+            fid = u.path.rsplit('/', 1)[1]
+            if fid not in self.files: return await route.fulfill(status=404, json={}, headers=self.CORS)
+            self.files[fid]['body'] = req.post_data
+            return await route.fulfill(json={'id': fid}, headers=self.CORS)
+        return await route.fulfill(status=400, json={}, headers=self.CORS)
+
+async def routes(page, iss='block', drive=None):
     async def handle(route):
         url = route.request.url
+        if drive and url.startswith('https://accounts.google.com/gsi/client'):
+            return await route.fulfill(body=GIS_FAKE, content_type='application/javascript')
+        if drive and url.startswith('https://www.googleapis.com/'):
+            return await drive.handle(route)
         if 'cdn.jsdelivr.net/npm/katex@0.19.1/dist/' in url:
             f = KATEX / url.split('/dist/')[1]
             if f.exists():
@@ -43,13 +95,13 @@ async def routes(page, iss='block'):
         return await route.abort()
     await page.route('**/*', handle)
 
-async def fresh(browser, w=1400, h=900, iss='block', init=None):
+async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None):
     ctx = await browser.new_context(viewport={'width': w, 'height': h})
     page = await ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     if init: await page.add_init_script(init)
-    await routes(page, iss)
+    await routes(page, iss, drive)
     await page.goto(PAGE); await page.wait_for_timeout(800)
     return ctx, page, errors
 
@@ -111,6 +163,10 @@ async def main():
         md = pathlib.Path('/tmp/Obsidian note.md'); md.write_text('# From Obsidian\nSee [[ISS]] #imported')
         await page.set_input_files('#imp', str(md)); await page.wait_for_timeout(300)
         record('Functional', 'Import an Obsidian .md file', await note_body(page, 'Obsidian note') is not None)
+        await page.click('#list button:has(b:text-is("ISS"))'); await page.click('[data-act=edit]')
+        await page.type('#body', ' quick'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(400)
+        await page.reload(); await page.wait_for_timeout(700)
+        record('Functional', 'Typing then saving instantly leaves no error and no stale draft', await page.locator('#body').count() == 0 and not errors, '; '.join(errors)[:120])
         record('Functional', 'No script errors during the whole flow', len(errors) == 0, '; '.join(errors)[:200])
         await ctx.close()
 
@@ -171,6 +227,70 @@ async def main():
         await page.evaluate("location.hash = '#live'"); await page.wait_for_timeout(2500)
         record('Network', 'ISS API reachable (mocked contract): live mode, values shown, notice hidden', 'Live' in await page.inner_text('#pilltext') and '12.50° N' in await page.inner_text('#s-lat') and not await page.is_visible('#simnote'))
         await ctx.close()
+
+        # ---------- Google Drive sync (fake Google sign-in + fake Drive) ----------
+        ctx, page, errors = await fresh(b)
+        record('Sync', 'Without a Client ID, sync is off and says how to turn it on', 'Cloud sync is off' in await page.inner_text('#syncbox'))
+        await ctx.close()
+        drive = FakeDrive(); CONF = "window.ASTRONOTES_CONFIG = { googleClientId: 'test.apps.googleusercontent.com' };"
+        async def wait_status(pg, text, ms=6000):
+            try: await pg.wait_for_function(f"document.querySelector('#syncbox').innerText.includes({json.dumps(text)})", timeout=ms); return True
+            except Exception: return False
+        async def edit(pg, title, body):
+            await pg.click(f'#list button:has(b:text-is("{title}"))'); await pg.click('[data-act=edit]')
+            await pg.fill('#body', body); await pg.keyboard.press('Control+s'); await pg.wait_for_timeout(200)
+        async def titles(pg): return await pg.evaluate("JSON.parse(localStorage.getItem('astronotes.v1')).notes.map(n => n.title)")
+        ca, A, errA = await fresh(b, init=CONF, drive=drive)
+        cb, B, errB = await fresh(b, init=CONF, drive=drive)
+        record('Sync', 'With a Client ID, a "Sign in with Google" button appears', await A.is_visible('[data-sync=signin]'))
+        await A.click('#new'); await A.fill('#title', 'Laptop note'); await A.fill('#body', 'written on the laptop'); await A.keyboard.press('Control+s')
+        await A.click('[data-sync=signin]')
+        ok = await wait_status(A, 'Synced')
+        remote = drive.content() or {'notes': []}
+        record('Sync', 'First sign-in uploads all notes to the app folder in Drive', ok and len(remote['notes']) == 7 and await A.evaluate('window.__lastPrompt') == 'consent', f"{len(remote['notes'])} notes in Drive")
+        await B.click('[data-sync=signin]'); ok = await wait_status(B, 'Synced')
+        tb = await titles(B)
+        record('Sync', 'Second device downloads them, without duplicating its own sample notes', ok and len(tb) == 7 and 'Laptop note' in tb and tb.count('ISS') == 1, f'{len(tb)} notes')
+        await edit(B, 'ISS', 'edited on the phone'); await B.wait_for_timeout(2600)
+        await A.click('[data-sync=now]'); await wait_status(A, 'Synced')
+        body = await A.evaluate("JSON.parse(localStorage.getItem('astronotes.v1')).notes.find(n => n.title === 'ISS').body")
+        record('Sync', 'An edit on one device appears on the other (auto-sync 2 s after saving)', body == 'edited on the phone')
+        drive.fail = 'offline'
+        await edit(A, "Kepler's laws", 'laptop version'); await edit(B, "Kepler's laws", 'phone version')
+        await A.wait_for_timeout(2600)
+        offline_shown = 'Offline' in await A.inner_text('#syncbox')
+        drive.fail = None
+        await A.click('[data-sync=now]'); await wait_status(A, 'Synced')
+        await B.click('[data-sync=now]'); await wait_status(B, 'Synced'); await B.wait_for_timeout(300)
+        toast_b = await B.inner_text('#toast')
+        await A.click('[data-sync=now]'); await wait_status(A, 'Synced')
+        ta, tb = await titles(A), await titles(B)
+        record('Sync', 'Offline edits are kept and the status says Offline', offline_shown)
+        record('Sync', 'Same note edited on both devices: both versions kept, user told', ta.count("Kepler's laws (conflict copy)") == 1 and tb.count("Kepler's laws (conflict copy)") == 1 and 'conflict copy' in toast_b)
+        await A.click('#list button:has(b:text-is("Laptop note"))'); await A.click('[data-act=del]'); await A.click('[data-act=del]'); await A.wait_for_timeout(2600)
+        await B.click('[data-sync=now]'); await wait_status(B, 'Synced')
+        record('Sync', 'A deletion spreads to the other device', 'Laptop note' not in await titles(B))
+        drive.fail = 'auth'
+        await B.click('[data-sync=now]'); paused = await wait_status(B, 'Sync paused')
+        drive.fail = None
+        await B.click('[data-sync=signin]'); resumed = await wait_status(B, 'Synced')
+        record('Sync', 'Expired Google access: sync pauses, one click on Reconnect resumes it', paused and resumed and await B.evaluate('window.__lastPrompt') == '')
+        data = drive.content(); now_ms = int(__import__('time').time() * 1000)
+        data['notes'].append({'id': 'evil', 'title': '<img src=x onerror="window.__xss=1">', 'body': '<script>window.__xss=2</script>[x](javascript:window.__xss=3)', 'updated': now_ms})
+        data['notes'].append({'id': 'bad', 'title': 5, 'body': None, 'updated': 'soon'})
+        fid = next(iter(drive.files)); drive.files[fid]['body'] = json.dumps(data)
+        await B.evaluate('window.__xss = 0'); await B.click('[data-sync=now]'); await wait_status(B, 'Synced')
+        await B.click('#list li:first-child button'); await B.wait_for_timeout(300)
+        x = await B.evaluate('window.__xss'); inj = await B.evaluate("document.querySelectorAll('#pane img, #pane script, #pane a[href^=\"javascript\"]').length")
+        record('Sync', 'Hostile or malformed notes from Drive are cleaned and cannot run code', x == 0 and inj == 0 and len(await titles(B)) == len(set(await titles(B))), f'flag={x}, injected={inj}')
+        await B.evaluate('window.__denyNext = true'); await B.click('[data-sync=signout]'); await B.wait_for_timeout(200)
+        signed_out = 'Not syncing' in await B.inner_text('#syncbox') and len(await titles(B)) > 0 and (await B.evaluate('window.__revoked') or '').startswith('tok-')
+        await B.click('[data-sync=signin]'); await B.wait_for_timeout(300)
+        record('Sync', 'Sign out revokes access and keeps notes on the device', signed_out)
+        record('Sync', 'Closing the Google pop-up leaves the app usable', 'Not syncing' in await B.inner_text('#syncbox'))
+        record('Sync', 'Only the app data folder is ever touched', all(p.startswith(('/drive/v3/files', '/upload/drive/v3/files')) for _, p in drive.calls))
+        record('Sync', 'No script errors on either device', not errA and not errB, '; '.join(errA + errB)[:200])
+        await ca.close(); await cb.close()
 
         # ---------- accessibility + responsive ----------
         for (w, h, tag) in [(1400, 900, 'desktop'), (390, 844, 'phone')]:

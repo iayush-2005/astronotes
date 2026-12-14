@@ -21,8 +21,9 @@ setup: ## One-time: Rust WebAssembly target, wasm-bindgen, Python test tools
 	$(PY) -m playwright install --with-deps chromium || $(PY) -m playwright install chromium
 	@echo "Setup done. Check: wasm-bindgen --version"
 
-test: ## Rust unit tests
+test: ## Rust unit tests + sync merge unit tests
 	cargo test --manifest-path engine/Cargo.toml --release
+	node --test qa/sync_core.test.js
 
 wasm: ## Compile the Rust engine to WebAssembly into pkg/
 	cargo build --manifest-path engine/Cargo.toml --target wasm32-unknown-unknown --release
@@ -37,7 +38,7 @@ qa-assets:
 	@test -f $(QA_DIR)/axe/package/axe.min.js || (cd $(QA_DIR) && npm pack -q axe-core@4.14.1 && mkdir -p axe && tar xzf axe-core-4.14.1.tgz -C axe)
 	@test -f $(QA_DIR)/k19/package/dist/katex.min.js || (cd $(QA_DIR) && npm pack -q katex@0.19.1 && mkdir -p k19 && tar xzf katex-0.19.1.tgz -C k19)
 
-qa: qa-assets ## Run the 41-check QA suite
+qa: qa-assets ## Run the 56-check browser QA suite
 	$(PY) qa/qa_suite.py $(QA_DIR)/k19/package/dist $(QA_DIR)/axe/package/axe.min.js
 
 check: test qa ## Everything CI runs before a deploy

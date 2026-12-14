@@ -3,7 +3,7 @@
   { "label": "Serve site (build Rust first)", "command": "make serve", "use_new_terminal": true, "allow_concurrent_runs": false },
   { "label": "Build Rust to WebAssembly", "command": "make wasm" },
   { "label": "Rust tests", "command": "make test" },
-  { "label": "QA suite (41 checks)", "command": "make qa" },
+  { "label": "QA suite (56 checks)", "command": "make qa" },
   { "label": "Test everything", "command": "make check" },
   { "label": "Deploy to GitHub Pages", "command": "make deploy MSG=\"${ZED_SELECTED_TEXT:Update AstroNotes}\"" },
   { "label": "Open live site URL", "command": "make url" }

@@ -237,7 +237,7 @@
   "area": "Performance",
   "test": "Page interactive (DOMContentLoaded, local file)",
   "result": "pass",
-  "detail": "93 ms"
+  "detail": "88 ms"
  },
  {
   "area": "Performance",

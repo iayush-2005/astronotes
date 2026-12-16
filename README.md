@@ -10,6 +10,8 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 | `src/main.ts`, `src/app.js` | App entry and the app itself (notes, orbit model, ISS tracker, charts, sync UI) |
 | `src/lib/*.ts` | Typed modules: `engine` (JS twin of the Rust engine), `markdown`, `chart`, `util`, `layout-state` (pane list, default arrangement, saved-layout check), with tests |
 | `src/layout/` | Pane layout for wide screens (Dockview): `dock.ts` builds the panes, `dock.css` styles them |
+| `src/palette/` | The palette dialog: quick switcher, command palette and full-text search, on the browser's own `<dialog>` |
+| `src/lib/search.ts` | Fuzzy matching, search queries (words, "phrases", #tags) and snippets, with tests |
 | `src/editor/` | Note editor (CodeMirror 6): `markdown-ext.ts` teaches the parser [[links]], #tags, $math$ and {{embeds}}; `live-preview.ts` formats as you type; `commands.ts` has the shortcuts and suggestions |
 | `src/styles.css` | All styles |
 | `public/config.js` | Your Google OAuth Client ID (public by design; empty = sync off) |
@@ -19,8 +21,8 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 | `engine/` | Rust crate: Kepler solver and planet positions, exported to JS with `wasm-bindgen` |
 | `engine/examples/dump.rs` | Prints positions for one date, handy for checking Rust against JS |
 | `qa/engine_fixture.txt` | Rust output for fixed dates; the TypeScript engine must match it to 1e-9 AU |
-| `.github/workflows/deploy.yml` | Type check, licence check, unit tests, Vite build, 85 browser checks, Rust tests, WebAssembly build, publish `dist/` to GitHub Pages |
-| `qa/qa_suite.py` | 85 browser checks: functional, XSS, resilience, sync (fake Google + Drive), pane layout, editor, accessibility (axe), responsive, performance |
+| `.github/workflows/deploy.yml` | Type check, licence check, unit tests, Vite build, 99 browser checks, Rust tests, WebAssembly build, publish `dist/` to GitHub Pages |
+| `qa/qa_suite.py` | 99 browser checks: functional, XSS, resilience, sync (fake Google + Drive), pane layout, editor, palette, accessibility (axe), responsive, performance |
 | `qa/sync_core.test.js` | 13 unit tests for the sync merge (`node --test`) |
 | `qa/accuracy/` | Accuracy validation against ERFA and Astronomy Engine, plus the learned-correction experiment |
 
@@ -36,6 +38,8 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 **Panes (v2, screens 900 px and wider):** Files, Note, Orbits and Live data are panes. Drag a tab onto another pane's edge to split it, or onto its tab bar to stack it; drag the borders to resize. Close a tab with its × or by focusing it and pressing Delete; the header links (and `/` for Files) bring panes back. The arrangement is saved in this browser; **Reset layout** in the header restores the default. Phones and narrow windows keep one section at a time and never download the pane code.
 
 **Editor (v2):** Markdown formats as you type; the markup (`**`, `[[ ]]`, `#`) shows only on the line you are editing. Type `[[` to pick a note to link, `#` to pick a tag. Ctrl+B bold, Ctrl+I italics, Ctrl+K link, Enter continues a list, click a checkbox to tick a task. **Preview** shows the fully rendered note (maths, embeds) beside the editor. The editor code is fetched in the background on wide screens and on first edit on phones; if it can't load, a plain text box is used instead.
+
+**Finding things (v2):** **Ctrl+O** (⌘O on a Mac) opens a note by typing a few letters of its name ("kplaw" finds Kepler's laws); Shift+Enter creates a note with that name. **Ctrl+P** runs any command (go to Orbits, select a planet, back up, reset the layout…). **Ctrl+Shift+F** searches inside every note: all words must appear, "quoted text" must appear as written, and a #tag keeps only notes with that tag; opening a result marks the words in the note. On phones, the Search button in the header opens the same palette. Switching notes while editing saves the edit.
 
 Notes are stored in your browser's `localStorage`. Back them up before clearing site data.
 
@@ -56,7 +60,7 @@ sudo apt install -y nodejs npm   # one time; needs Node 22.12 or newer (check: n
 gh auth login               # one time: connect GitHub
 zed .                       # open the project; Alt+Shift+T lists the tasks in .zed/tasks.json
 make dev                    # dev server with hot reload at http://localhost:8000
-make check                  # type check + licences + Rust/TS/sync tests + 85 browser checks
+make check                  # type check + licences + Rust/TS/sync tests + 99 browser checks
 make pr MSG="message"       # test, push your branch, open a pull request, watch the checks
 ```
 
@@ -77,8 +81,8 @@ The engine exports five functions: `positions(jd)`, `positions3(jd)`, `orbit_pat
 ```bash
 make typecheck    # TypeScript, strict mode
 make licenses     # every shipped package must be MIT/BSD/Apache/ISC-style
-make test         # 5 Rust tests, Rust↔TS parity, 33 TypeScript tests (engine, markdown, XSS, layout, editor), 13 sync tests
-make qa           # builds dist/ and runs the 85 browser checks against it (incl. panes and editor)
+make test         # 5 Rust tests, Rust↔TS parity, 50 TypeScript tests (engine, markdown, XSS, layout, editor, search), 13 sync tests
+make qa           # builds dist/ and runs the 99 browser checks against it (incl. panes, editor and palette)
 ```
 
 See `qa/accuracy/README.md` to re-run the accuracy validation.
@@ -87,8 +91,8 @@ See `qa/accuracy/README.md` to re-run the accuracy validation.
 
 1. **Foundation** — Vite + TypeScript, typed modules, tests, licence check. *(done)*
 2. **Layout** — tabs and split panes with Dockview (MIT). *(done)*
-3. **Editor** — CodeMirror 6 with live preview (MIT). *(this milestone)*
-4. **Navigation** — quick switcher, command palette, full-text search.
+3. **Editor** — CodeMirror 6 with live preview (MIT). *(done)*
+4. **Navigation** — quick switcher, command palette, full-text search. *(this milestone)*
 5. **Graph view** of linked notes.
 6. **Vault folder** — notes as real `.md` files on disk (File System Access API).
 7. **Astro tools as panes**, NASA data through a Cloudflare Worker that holds the key.

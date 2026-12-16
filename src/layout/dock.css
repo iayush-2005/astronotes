@@ -55,5 +55,3 @@ html.dock main { display: none; }
   .pane-host > #v-orbits .panel { height: auto; }
 }
 
-#resetlayout { margin-left: auto; }
-#resetlayout + .ver { margin-left: 0; }

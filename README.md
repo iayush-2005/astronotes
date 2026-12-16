@@ -21,8 +21,8 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 | `engine/` | Rust crate: Kepler solver and planet positions, exported to JS with `wasm-bindgen` |
 | `engine/examples/dump.rs` | Prints positions for one date, handy for checking Rust against JS |
 | `qa/engine_fixture.txt` | Rust output for fixed dates; the TypeScript engine must match it to 1e-9 AU |
-| `.github/workflows/deploy.yml` | Type check, licence check, unit tests, Vite build, 99 browser checks, Rust tests, WebAssembly build, publish `dist/` to GitHub Pages |
-| `qa/qa_suite.py` | 99 browser checks: functional, XSS, resilience, sync (fake Google + Drive), pane layout, editor, palette, accessibility (axe), responsive, performance |
+| `.github/workflows/deploy.yml` | Type check, licence check, unit tests, Vite build, 100 browser checks, Rust tests, WebAssembly build, publish `dist/` to GitHub Pages |
+| `qa/qa_suite.py` | 100 browser checks: functional, XSS, resilience, sync (fake Google + Drive), pane layout, editor, palette, accessibility (axe), responsive, performance |
 | `qa/sync_core.test.js` | 13 unit tests for the sync merge (`node --test`) |
 | `qa/accuracy/` | Accuracy validation against ERFA and Astronomy Engine, plus the learned-correction experiment |
 
@@ -60,7 +60,7 @@ sudo apt install -y nodejs npm   # one time; needs Node 22.12 or newer (check: n
 gh auth login               # one time: connect GitHub
 zed .                       # open the project; Alt+Shift+T lists the tasks in .zed/tasks.json
 make dev                    # dev server with hot reload at http://localhost:8000
-make check                  # type check + licences + Rust/TS/sync tests + 99 browser checks
+make check                  # type check + licences + Rust/TS/sync tests + 100 browser checks
 make pr MSG="message"       # test, push your branch, open a pull request, watch the checks
 ```
 
@@ -82,7 +82,7 @@ The engine exports five functions: `positions(jd)`, `positions3(jd)`, `orbit_pat
 make typecheck    # TypeScript, strict mode
 make licenses     # every shipped package must be MIT/BSD/Apache/ISC-style
 make test         # 5 Rust tests, Rust↔TS parity, 50 TypeScript tests (engine, markdown, XSS, layout, editor, search), 13 sync tests
-make qa           # builds dist/ and runs the 99 browser checks against it (incl. panes, editor and palette)
+make qa           # builds dist/ and runs the 100 browser checks against it (incl. panes, editor and palette)
 ```
 
 See `qa/accuracy/README.md` to re-run the accuracy validation.

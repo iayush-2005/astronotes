@@ -5,7 +5,7 @@
   { "label": "Build Rust to WebAssembly", "command": "make wasm" },
   { "label": "Type check", "command": "make typecheck" },
   { "label": "Unit tests (Rust + TypeScript + sync)", "command": "make test" },
-  { "label": "QA suite (99 browser checks)", "command": "make qa" },
+  { "label": "QA suite (100 browser checks)", "command": "make qa" },
   { "label": "Test everything", "command": "make check" },
   { "label": "Open pull request", "command": "make pr MSG=\"${ZED_SELECTED_TEXT:Update AstroNotes}\"" },
   { "label": "Open live site URL", "command": "make url" }

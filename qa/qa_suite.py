@@ -241,7 +241,15 @@ async def main():
         await page.evaluate("location.hash = '#orbits'"); await page.wait_for_timeout(500)
         fps = await page.evaluate("new Promise(r => { let n = 0; const t0 = performance.now(); const f = () => { n++; performance.now() - t0 < 3000 ? requestAnimationFrame(f) : r(n / 3); }; requestAnimationFrame(f); })")
         record('Performance', 'Orbit animation frame rate (headless, software rendering)', fps >= 30, f'{fps:.0f} fps')
-        record('Resilience', 'Rust build missing: falls back to JavaScript engine and says so', 'JavaScript' in await page.inner_text('#engine'))
+        # The badge must name the engine really running: Rust when dist/ has the WebAssembly build
+        # (make qa on your machine), JavaScript when it doesn't (the CI check job).
+        built = (DIST / 'pkg' / 'astronotes_engine_bg.wasm').exists()
+        badge = await page.inner_text('#engine')
+        record('Functional', 'Engine badge names the engine actually running', ('Rust' in badge) if built else ('JavaScript' in badge), f'Rust build {"present" if built else "absent"}: {badge}')
+        c2, p2, e2 = await fresh(b, block=['/pkg/'])   # simulate a missing Rust build, wherever this runs
+        await p2.evaluate("location.hash = '#orbits'"); await p2.wait_for_timeout(500)
+        record('Resilience', 'Rust build missing: falls back to JavaScript engine and says so', 'JavaScript' in await p2.inner_text('#engine') and not e2)
+        await c2.close()
         await page.click('#orrery')   # centre of the canvas, whatever size its pane is
         await page.click('#pick [data-i="1"]'); await page.wait_for_timeout(300)
         record('Functional', 'Selecting Venus shows distance, light time and next close approach', 'Venus' in await page.inner_text('#info') and 'Next closest' in await page.inner_text('#info'))
@@ -553,6 +561,12 @@ async def main():
         record('Performance', 'Editor code (fetched for editing), gzipped, under 130 KB', 0 < ed < 130_000, f'{ed/1024:.0f} KB')
         await ctx.close(); await b.close()
     out = ROOT / 'qa' / 'results.json'; out.write_text(json.dumps(results, indent=1))
-    print(f"\n{sum(r['result'] == 'pass' for r in results)}/{len(results)} passed")
+    failed = [r for r in results if r['result'] != 'pass']
+    print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+    return failed
 
-asyncio.run(main())
+# Exit with an error if any check failed, so `make check`, `make pr` and the required GitHub check stop.
+failed = asyncio.run(main())
+if failed:
+    print('Failed:\n' + '\n'.join(f"  - {r['area']}: {r['test']}" for r in failed))
+    sys.exit(1)

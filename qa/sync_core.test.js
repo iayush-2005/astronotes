@@ -1,7 +1,12 @@
-// Unit tests for the sync merge logic. Run: node --test qa/
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { merge, cleanRemote, sameSet } = require('../sync-core.js');
+// Unit tests for the sync merge logic. Run: node --test qa/sync_core.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// public/sync-core.js is a classic browser script; load it the way the page does, with a CommonJS-style hook.
+const mod = { exports: {} };
+new Function('module', readFileSync(new URL('../public/sync-core.js', import.meta.url), 'utf8'))(mod);
+const { merge, cleanRemote, sameSet } = mod.exports;
 
 const N = (id, title, body, updated) => ({ id, title, body, updated });
 const T0 = 1_800_000_000_000;

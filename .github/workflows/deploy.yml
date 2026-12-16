@@ -1,4 +1,5 @@
-# Builds the Rust engine to WebAssembly and publishes the site to GitHub Pages.
+# Checks every pull request; on main, builds the Rust engine to WebAssembly, bundles the
+# site with Vite, and publishes dist/ to GitHub Pages.
 # One-time setup: repo Settings → Pages → Source: "GitHub Actions".
 name: Deploy
 
@@ -22,9 +23,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install npm packages (exact versions from package-lock.json)
+        run: npm ci
+      - name: TypeScript type check
+        run: npm run typecheck
+      - name: Licence check (shipped packages must be permissive)
+        run: npm run licenses
+      - name: Unit tests (engine parity, markdown + XSS, sync merge)
+        run: npm test
+      - name: Build the site with Vite
+        run: npm run build
       - name: Install Playwright and test assets
         run: |
           pip install playwright==1.* numpy
@@ -32,9 +47,7 @@ jobs:
           mkdir -p /tmp/qa && cd /tmp/qa
           npm pack axe-core@4.14.1 katex@0.19.1
           mkdir axe k19 && tar xzf axe-core-4.14.1.tgz -C axe && tar xzf katex-0.19.1.tgz -C k19
-      - name: Sync merge unit tests
-        run: node --test qa/sync_core.test.js
-      - name: Run the QA suite (56 browser checks)
+      - name: Run the QA suite (56 browser checks against dist/)
         run: python qa/qa_suite.py /tmp/qa/k19/package/dist /tmp/qa/axe/package/axe.min.js
 
   build:
@@ -55,6 +68,11 @@ jobs:
       - name: Run the engine tests
         run: cargo test --manifest-path engine/Cargo.toml --release
 
+      - name: Rust and TypeScript engines still agree (parity fixture is current)
+        run: |
+          cargo run -q --release --manifest-path engine/Cargo.toml --example dump > /tmp/fixture.txt
+          diff qa/engine_fixture.txt /tmp/fixture.txt || { echo "::error::Rust engine changed: run 'make fixture' and commit qa/engine_fixture.txt"; exit 1; }
+
       - name: Install wasm-bindgen CLI (same version as Cargo.lock)
         run: |
           V=$(grep -A1 'name = "wasm-bindgen"$' engine/Cargo.lock | grep version | cut -d'"' -f2)
@@ -63,19 +81,24 @@ jobs:
       - name: Compile Rust to WebAssembly
         run: |
           cargo build --manifest-path engine/Cargo.toml --target wasm32-unknown-unknown --release
-          wasm-bindgen --target web --out-dir pkg \
+          wasm-bindgen --target web --out-dir public/pkg \
             engine/target/wasm32-unknown-unknown/release/astronotes_engine.wasm
 
-      - name: Collect site files
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Bundle the site with Vite (copies public/pkg into dist/)
         run: |
-          mkdir _site
-          cp index.html config.js sync-core.js _site/
-          cp -r pkg _site/pkg
+          npm ci
+          npm run build
+          test -f dist/pkg/astronotes_engine_bg.wasm
 
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
-          path: _site
+          path: dist
 
   deploy:
     needs: build

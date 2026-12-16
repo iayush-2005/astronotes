@@ -1,5 +1,5 @@
 engine/target/
-pkg/
+/pkg/
 _site/
 .env
 .DS_Store
@@ -8,3 +8,7 @@ _site/
 qa/accuracy/data/
 __pycache__/
 qa/results.json
+node_modules/
+dist/
+public/pkg/
+*.local

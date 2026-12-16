@@ -1,0 +1,46 @@
+/* Note editor (CodeMirror) in AstroNotes' palette. Loaded with the editor code. */
+.editor .cm-editor { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 62vh; font: 17px/1.65 'IBM Plex Sans', system-ui, sans-serif; color: var(--ink); }
+.pane-host .editor .cm-editor { min-height: 50vh; }
+.editor .cm-editor.cm-focused { outline: 2px solid var(--ice); outline-offset: 2px; }
+.editor .cm-scroller { font: inherit; line-height: inherit; }
+.editor .cm-content { padding: 14px 18px 40px; caret-color: var(--accent); max-width: 74ch; }
+.editor .cm-line { padding: 0; }
+.editor .cm-cursor { border-left: 2px solid var(--accent); }
+.editor .cm-selectionBackground, .editor .cm-focused .cm-selectionBackground, .editor .cm-content ::selection { background: #7cc8ff40 !important; }
+.editor .cm-placeholder { color: var(--mute); }
+
+/* Live preview */
+.cm-lp-h { font-family: Sora, 'IBM Plex Sans', sans-serif; font-weight: 700; line-height: 1.25; }
+.cm-lp-h1 { font-size: 1.9em; padding-top: .35em !important; }
+.cm-lp-h2 { font-size: 1.45em; padding-top: .5em !important; }
+.cm-lp-h3 { font-size: 1.2em; padding-top: .4em !important; }
+.cm-lp-h4, .cm-lp-h5, .cm-lp-h6 { font-size: 1.05em; }
+.cm-lp-strong { font-weight: 700; }
+.cm-lp-em { font-style: italic; }
+.cm-lp-strike { text-decoration: line-through; color: var(--mute); }
+.cm-lp-code { font-family: 'IBM Plex Mono', monospace; font-size: .88em; background: var(--panel2); border-radius: 5px; padding: 1px 4px; }
+.cm-lp-codeblock { font-family: 'IBM Plex Mono', monospace; font-size: 14.5px; background: var(--bg); padding: 0 12px !important; }
+.cm-lp-quote { border-left: 3px solid var(--ice); padding-left: 14px !important; color: var(--mute); }
+.cm-lp-muted { color: var(--mute); }
+.cm-lp-link { color: var(--ice); text-decoration: underline; text-underline-offset: 3px; }
+.cm-lp-url { color: var(--ice); }
+.cm-lp-wl { color: var(--ice); border-bottom: 1px dashed; }
+.cm-lp-wl.cm-lp-missing { color: var(--accent); }
+.cm-lp-tag { color: var(--accent); }
+.cm-lp-math { color: var(--ice); font-family: 'IBM Plex Mono', monospace; font-size: .92em; }
+.cm-lp-embed { color: var(--ok); font-family: 'IBM Plex Mono', monospace; font-size: .9em; background: #5fd39a14; border-radius: 5px; padding: 1px 6px; }
+.cm-lp-hr { border-bottom: 1px solid var(--line); }
+.cm-lp-hr-text { color: transparent; }
+.cm-lp-bullet { color: var(--mute); padding-right: 2px; }
+.cm-lp-task { display: inline-flex; align-items: center; cursor: pointer; vertical-align: -2px; margin-right: 6px; }
+.cm-lp-box { width: 17px; height: 17px; border: 1.5px solid var(--mute); border-radius: 4px; display: inline-block; }
+.cm-lp-done .cm-lp-box { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
+.cm-lp-done-text { color: var(--mute); text-decoration: line-through; }
+.cm-lp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Suggestions popup */
+.cm-tooltip.cm-tooltip-autocomplete { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 8px 30px #0008; }
+.cm-tooltip-autocomplete > ul { font: 15px 'IBM Plex Sans', system-ui, sans-serif !important; max-height: 16em !important; }
+.cm-tooltip-autocomplete > ul > li { padding: 6px 12px !important; color: var(--ink); }
+.cm-tooltip-autocomplete > ul > li[aria-selected] { background: #ff6a3d33 !important; color: var(--ink) !important; }
+.cm-completionMatchedText { text-decoration: none !important; color: var(--accent); font-weight: 600; }

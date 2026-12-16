@@ -7,7 +7,7 @@ WB_VERSION := $(shell grep -A1 'name = "wasm-bindgen"$$' engine/Cargo.lock | gre
 MSG        ?= Update AstroNotes
 PYABS      := $(if $(filter /%,$(PY)),$(PY),$(if $(findstring /,$(PY)),$(CURDIR)/$(PY),$(PY)))
 
-.PHONY: help setup test wasm serve qa-assets qa check accuracy pages deploy url clean
+.PHONY: help setup test wasm serve qa-assets qa check accuracy pages deploy pr url clean
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -58,6 +58,13 @@ deploy: check ## Test, commit, push, and watch the deploy (MSG="your message")
 	git push
 	sleep 5 && gh run watch --exit-status $$(gh run list --limit 1 --json databaseId --jq '.[0].databaseId')
 	@$(MAKE) --no-print-directory url
+
+pr: check ## Test, put your changes on a new branch and open a pull request (MSG="what changed")
+	@branch="change-$$(date +%Y%m%d-%H%M%S)"; \
+	git switch -c "$$branch" && git add -A && git commit -m "$(MSG)" && git push -u origin "$$branch" && \
+	gh pr create --base main --title "$(MSG)" --body "Opened with make pr. QA checks run automatically." && \
+	echo "Waiting for the QA checks on GitHub..." && gh pr checks --watch; \
+	git switch main
 
 url: ## Print the live site address
 	@gh api "repos/{owner}/{repo}/pages" --jq .html_url

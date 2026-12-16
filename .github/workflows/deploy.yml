@@ -47,7 +47,7 @@ jobs:
           mkdir -p /tmp/qa && cd /tmp/qa
           npm pack axe-core@4.14.1 katex@0.19.1
           mkdir axe k19 && tar xzf axe-core-4.14.1.tgz -C axe && tar xzf katex-0.19.1.tgz -C k19
-      - name: Run the QA suite (56 browser checks against dist/)
+      - name: Run the QA suite (67 browser checks against dist/)
         run: python qa/qa_suite.py /tmp/qa/k19/package/dist /tmp/qa/axe/package/axe.min.js
 
   build:

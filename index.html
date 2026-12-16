@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AstroNotes</title>
 <meta name="claude:search" content="AstroNotes is a personal astronomy notebook with linked Markdown notes, tags, search and optional Google Drive sync, plus an animated solar system orbit model and a live space station tracker with charts. It looks like a dark night-sky app with coral and ice-blue accents. Similar to Obsidian or a digital garden combined with an orrery.">
+<script>
+  // Wide screens get the pane layout. Hide the single-view page until the panes are built, so it
+  // doesn't flash first; give up after 4 s so a failed load never leaves a blank page.
+  // Keep 900 in step with DOCK_MIN_WIDTH in src/lib/layout-state.ts.
+  if (matchMedia('(min-width: 900px)').matches) {
+    document.documentElement.classList.add('dock-pending');
+    setTimeout(function () { document.documentElement.classList.remove('dock-pending'); }, 4000);
+  }
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono&display=swap">
 </head>
@@ -20,7 +29,8 @@
     <a href="#orbits" data-view="orbits">Orbits</a>
     <a href="#live" data-view="live">Live data</a>
   </nav>
-  <span class="ver">v1.2</span>
+  <button class="btn sm" id="resetlayout" type="button" hidden title="Put the panes back where they started">Reset layout</button>
+  <span class="ver">v2 preview</span>
 </header>
 
 <main>

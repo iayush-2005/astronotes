@@ -95,7 +95,8 @@ class Orrery {
 
 /* ---------- tiny chart library ---------- */
 const charts = new Map();
-const chartRO = new ResizeObserver(es => es.forEach(e => { const f = charts.get(e.target); f && f(); }));
+// Skip canvases that are briefly out of the page (a pane being dragged); they redraw when back.
+const chartRO = new ResizeObserver(es => es.forEach(e => { const f = charts.get(e.target); f && e.target.isConnected && f(); }));
 function chart(cv, fn) { charts.set(cv, fn); chartRO.observe(cv); fn(); }
 function drawKepler(cv) {
   plot(cv, {
@@ -361,7 +362,7 @@ $('#pane').addEventListener('change', e => {
 document.addEventListener('keydown', e => {
   if (editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit(); }
   else if (editing && e.key === 'Escape') cancelEdit();
-  else if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && view === 'notes') { e.preventDefault(); $('#q').focus(); }
+  else if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && (dock || shown.has('notes'))) { e.preventDefault(); if (dock) dock.openPane('files'); $('#q').focus(); }
 });
 
 // Another tab saved: reload the notes so this tab never writes back a stale copy.
@@ -631,7 +632,7 @@ function updateISS() {
   chart($('#latchart'), drawLat);
 }
 function drawMap() {
-  const cv = $('#map'), w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+  const cv = $('#map'); if (!cv) return; const w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
   const d = devicePixelRatio || 1; cv.width = w * d; cv.height = h * d;
   const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0);
   const X = lon => (lon + 180) / 360 * w, Y = lat => (90 - lat) / 180 * h;
@@ -666,20 +667,72 @@ function drawLat() {
 $('#copycode').addEventListener('click', () => navigator.clipboard.writeText($('#code').textContent).then(() => toast('Code copied.'), () => toast('Copy was blocked here.')));
 
 /* ---------- views & animation loop ---------- */
-let view = 'notes';
+// Narrow screens show one section at a time, chosen by the address (#notes, #orbits, #live).
+// Wide screens put the sections in panes (src/layout/dock.ts); then several can be visible at once,
+// and the address only says which pane to bring forward.
+const VIEWS = ['notes', 'orbits', 'live'];
+const shown = new Set();     // sections currently on screen; only these animate or poll
+let dock = null;             // the pane controller, once the pane layout is up
+function setShown(v, on) {
+  if (on === shown.has(v)) return;
+  if (!on) { shown.delete(v); return; }
+  shown.add(v);
+  if (v === 'orbits') refreshInfo(true);
+  if (v === 'live') { startISS(); if (iss.hist.length) updateISS(); }
+}
+function markCurrent(v) {
+  $$('nav.tabs a').forEach(a => a.dataset.view === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+}
 function route() {
   const h = location.hash.slice(1);
-  view = ['notes', 'orbits', 'live'].includes(h) ? h : 'notes';
-  ['notes', 'orbits', 'live'].forEach(v => $('#v-' + v).hidden = v !== view);
-  $$('nav.tabs a').forEach(a => a.dataset.view === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  if (view === 'orbits') refreshInfo(true);
-  if (view === 'live') { startISS(); if (iss.hist.length) updateISS(); }
+  if (dock) { if (VIEWS.includes(h)) dock.open(h); return; }
+  const view = VIEWS.includes(h) ? h : 'notes';
+  VIEWS.forEach(v => { $('#v-' + v).hidden = v !== view; setShown(v, v === view); });
+  markCurrent(view);
 }
 addEventListener('hashchange', route);
+// In panes, a header link also works when the address already names that section.
+$$('nav.tabs a').forEach(a => a.addEventListener('click', e => {
+  if (!dock) return;
+  e.preventDefault();
+  dock.open(a.dataset.view);
+  history.replaceState(null, '', '#' + a.dataset.view);
+}));
+
+/** Used by main.ts to hand the sections over to the pane layout. */
+const paneEls = { files: $('aside.side'), note: $('#pane'), orbits: $('#v-orbits'), live: $('#v-live') };
+export const appLayout = {
+  elements: () => paneEls,
+  parking: () => $('main'),
+  /** The pane layout failed part-way: put every section back and use the single view. */
+  fallback() {
+    dock = null;
+    $('#v-notes').append(paneEls.files, paneEls.note);
+    $('main').append(paneEls.orbits, paneEls.live);
+    $('#resetlayout').hidden = true;
+    shown.clear();
+    route();
+  },
+  setShown,
+  markCurrent: v => markCurrent(v || ''),
+  /** Before the panes are built: every section is shown by its pane, not by the address. */
+  prepareDock() {
+    shown.clear();
+    VIEWS.forEach(v => $('#v-' + v).hidden = false);
+  },
+  attachDock(d) {
+    dock = d;
+    const reset = $('#resetlayout');
+    reset.hidden = false;
+    reset.addEventListener('click', () => { d.reset(); toast('Layout reset to the default.'); });
+    const h = location.hash.slice(1);
+    if (VIEWS.includes(h)) d.open(h);
+  },
+};
 let last = performance.now(), miniAt = -1e9;
 function loop(t) {
   const dt = Math.min(0.1, (t - last) / 1000); last = t;
-  if (view === 'orbits') {
+  if (shown.has('orbits')) {
     if (sim.playing) sim.jd += sim.dir * sim.speed * dt;
     main.draw(sim.jd, psel);
     $('#date').textContent = fmtDate(sim.jd);
@@ -688,7 +741,7 @@ function loop(t) {
     $('#clocksub').style.color = out ? 'var(--accent)' : '';
     if (t - infoAt > 400) { infoAt = t; refreshInfo(false); }
   }
-  if (view === 'notes' && t - miniAt > 1000) { miniAt = t; for (const m of minis) m.draw(jdNow(), EARTH); }
+  if (shown.has('notes') && t - miniAt > 1000) { miniAt = t; for (const m of minis) m.draw(jdNow(), EARTH); }
   requestAnimationFrame(loop);
 }
 

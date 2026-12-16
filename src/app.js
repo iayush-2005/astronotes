@@ -4,6 +4,8 @@ import { esc, unesc, store, uid, ago, loadScript } from './lib/util';
 import { PL, EARTH, VALID, jsEngine, loadRustEngine, jdNow, jdDate, fmtDate } from './lib/engine';
 import { INK, MUTE, ACC, ICE, niceTicks, plot } from './lib/chart';
 import { createMarkdown, stripCode, tagsOf, linksOf } from './lib/markdown';
+import { rank, searchNotes, parseQuery } from './lib/search';
+import { createPalette, highlightIn } from './palette/palette';
 
 /* ---------- helpers ---------- */
 // In the pane layout, a pane hidden behind another tab is taken out of the page, yet the app keeps
@@ -272,6 +274,7 @@ function renderSide() {
   $('#samplehint').hidden = !notes.some(n => n.sample);
 }
 function select(id) {
+  if (editing && id !== sel) leaveEdit();   // switching notes keeps the edit (saved), as in Obsidian
   sel = id; editing = null; store.set('astronotes.ui', { sel });
   renderSide(); renderPane();
 }
@@ -364,6 +367,13 @@ function saveEdit() {
   Object.assign(n, { title, body, updated: Date.now() }); delete n.sample;
   clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); const ok = save(); renderSide(); renderPane();
   if (ok) toast(relinked ? `Saved. Updated links in ${relinked} other note${relinked > 1 ? 's' : ''}.` : 'Saved.');
+}
+/** Leave the editor without losing work: save if anything changed; drop a new note left empty. */
+function leaveEdit() {
+  const n = notes.find(x => x.id === sel);
+  const title = $('#title') ? $('#title').value : n?.title, body = bodyText();
+  if (!n || (editing.fresh && !body.trim())) return cancelEdit();
+  if (title.trim() !== n.title || body !== n.body) saveEdit(); else cancelEdit();
 }
 function cancelEdit() {
   const n = notes.find(x => x.id === sel);
@@ -793,6 +803,86 @@ function loop(t) {
   if (shown.has('notes') && t - miniAt > 1000) { miniAt = t; for (const m of minis) m.draw(jdNow(), EARTH); }
   requestAnimationFrame(loop);
 }
+
+/* ---------- palette: quick switcher, command palette, full-text search ---------- */
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const keyName = k => MAC ? k.replace('Ctrl+Shift+', '⇧⌘').replace('Ctrl+', '⌘') : k;
+function goView(v) {
+  if (dock) { dock.open(v); history.replaceState(null, '', '#' + v); }
+  else if (location.hash !== '#' + v) location.hash = '#' + v;
+}
+/** Open a note from the palette; with search words, mark them in the note and scroll to the first. */
+function openNote(id, words = []) {
+  goView('notes');
+  select(id);
+  if (words.length) highlightIn($('#pane .md') || $('#pane'), words);
+}
+function createNote(title) { goView('notes'); newNote(title.trim()); }
+const byRecent = () => [...notes].sort((a, b) => b.updated - a.updated);
+function commands() {
+  const n = notes.find(x => x.id === sel);
+  const list = [
+    { label: 'Open a note…', key: 'Ctrl+O', run: () => palette.open('notes') },
+    { label: 'Search inside notes…', key: 'Ctrl+Shift+F', run: () => palette.open('search') },
+    { label: 'New note', run: () => createNote('') },
+    { label: 'Edit this note', when: () => !editing && n, run: () => { goView('notes'); editing = {}; renderPane(); } },
+    { label: 'Save note', key: 'Ctrl+S', when: () => editing, run: saveEdit },
+    { label: 'Cancel editing', key: 'Esc', when: () => editing, run: cancelEdit },
+    { label: 'Show or hide the preview beside the editor', when: () => editing, run: () => togglePreview($('[data-act=preview]')) },
+    { label: 'Filter the note list', key: '/', run: () => { goView('notes'); if (dock) dock.openPane('files'); $('#q').focus(); } },
+    { label: 'Go to Notes', run: () => goView('notes') },
+    { label: 'Go to Orbits', run: () => goView('orbits') },
+    { label: 'Go to Live data (ISS)', run: () => goView('live') },
+    { label: 'Orbits: play or pause', run: () => { goView('orbits'); setPlay(!sim.playing); } },
+    { label: 'Orbits: jump to today', run: () => { goView('orbits'); sim.jd = jdNow(); refreshInfo(true); } },
+    ...PL.map(p => ({ label: `Orbits: select ${p.n}`, run: () => { goView('orbits'); pickPlanet(p.i); } })),
+    { label: 'Reset the pane layout', when: () => dock, run: () => $('#resetlayout').click() },
+    { label: 'Download a backup of all notes', run: () => $('#dl').click() },
+    { label: 'Copy all notes as JSON', run: () => $('#copy').click() },
+    { label: 'Import notes (JSON or Markdown files)…', run: () => $('#imp').click() },
+    { label: 'Sync with Google Drive now', when: () => token, run: syncNow },
+    { label: 'Sign in to Google Drive sync', when: () => !token && ['signedout', 'reconnect'].includes(syncView.state), run: signIn },
+  ];
+  return list.filter(c => !c.when || c.when());
+}
+const palette = createPalette({
+  notes: {
+    label: 'Notes', placeholder: 'Find a note by name',
+    empty: q => q.trim() ? 'No note with that name.' : 'No notes yet.',
+    items: q => {
+      const out = rank(byRecent(), q, x => x.title).map(({ item, ranges }) => ({ label: item.title, ranges, hint: ago(item.updated), run: () => openNote(item.id) }));
+      const t = q.trim();
+      if (t && !findNote(t)) out.push({ label: `Create “${t}”`, hint: 'Shift+Enter', create: true, run: () => createNote(t) });
+      return out;
+    },
+  },
+  commands: {
+    label: 'Commands', placeholder: 'Type a command',
+    empty: () => 'No matching command.',
+    items: q => rank(commands(), q, c => c.label).map(({ item, ranges }) => ({ label: item.label, ranges, hint: item.key ? keyName(item.key) : '', run: item.run })),
+  },
+  search: {
+    label: 'Search text', placeholder: 'Search inside notes',
+    empty: q => q.trim() ? 'No note contains all of that.' : 'Type words to find, "a phrase", or a #tag.',
+    items: q => {
+      const words = parseQuery(q).terms;
+      return searchNotes(notes.map(x => ({ ...x, tags: tagsOf(x.body) })), q).map(h => ({
+        label: h.title, ranges: h.titleRanges, snippets: h.snippets, hint: `${h.count} match${h.count === 1 ? '' : 'es'}`,
+        run: () => openNote(h.id, words),
+      }));
+    },
+  },
+});
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const mode = k === 'o' && !e.shiftKey ? 'notes' : k === 'p' ? 'commands' : k === 'f' && e.shiftKey ? 'search' : null;
+  if (!mode) return;
+  e.preventDefault();
+  if (palette.isOpen && palette.mode === mode) palette.close(); else palette.open(mode);
+});
+$('#palbtn').addEventListener('click', () => palette.open('notes'));
+$('#palbtn kbd').textContent = keyName('Ctrl+O').replace('+', ' ');
 
 /* ---------- start ---------- */
 {

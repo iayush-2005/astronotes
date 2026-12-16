@@ -459,6 +459,82 @@ async def main():
         record('Responsive', 'No sideways scrolling, editor, phone', over <= 0, f'{over}px overflow')
         await ctx.close()
 
+        # ---------- quick switcher, commands, search (v2 milestone 4) ----------
+        OPTS = "[...document.querySelectorAll('.pal-list [role=option] .pal-label')].map(e => e.textContent)"
+        OPEN = "document.querySelector('dialog.palette').open"
+        ACTIVE = "document.querySelector('.pal-input').getAttribute('aria-activedescendant')"
+        ctx, page, errors = await fresh(b)
+        newest = await page.inner_text('#list li:first-child b')   # the list is sorted by last edit
+        await page.keyboard.press('Control+o'); await page.wait_for_timeout(200)
+        recent = await page.evaluate(OPTS)
+        record('Navigation', 'Ctrl+O opens the quick switcher, focused, most recently edited note first',
+               await page.evaluate(OPEN) and await page.evaluate("document.activeElement.classList.contains('pal-input')") and recent[:1] == [newest], json.dumps(recent[:3]))
+        await page.keyboard.type('kplaw'); await page.wait_for_timeout(150)
+        top = (await page.evaluate(OPTS))[:1]
+        await page.keyboard.press('Enter'); await page.wait_for_timeout(300)
+        record('Navigation', 'A few letters ("kplaw") find the note; Enter opens it and closes the switcher',
+               top == ["Kepler's laws"] and await page.inner_text('#pane h1') == "Kepler's laws" and not await page.evaluate(OPEN), json.dumps(top))
+        await page.keyboard.press('Control+o'); await page.keyboard.type('Saturn rings'); await page.keyboard.press('Shift+Enter')
+        await fill_body(page, 'Rings made of ice.')
+        await page.keyboard.press('Control+p'); await page.wait_for_timeout(150); await page.keyboard.press('Escape'); await page.wait_for_timeout(200)
+        kept = await page.locator('.cm-editor').count() == 1 and not await page.evaluate(OPEN)
+        await page.keyboard.press('Control+o'); await page.keyboard.type('ISS'); await page.keyboard.press('Enter'); await page.wait_for_timeout(500)
+        record('Navigation', 'Shift+Enter creates the note; Esc closes the palette but keeps the edit; switching away saves it',
+               kept and await note_body(page, 'Saturn rings') == 'Rings made of ice.' and await page.inner_text('#pane h1') == 'ISS', f'kept={kept}')
+        await page.focus('#q'); await page.keyboard.press('Control+o'); await page.wait_for_timeout(150)
+        n = await page.locator('.pal-list [role=option]').count()
+        a0 = await page.evaluate(ACTIVE); await page.keyboard.press('ArrowDown'); a1 = await page.evaluate(ACTIVE)
+        await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); a2 = await page.evaluate(ACTIVE)
+        await page.keyboard.press('Escape'); await page.wait_for_timeout(200)
+        record('Navigation', 'Arrow keys move the highlighted result (wrapping); Esc closes and returns focus',
+               (a0, a1, a2) == ('pal-opt-0', 'pal-opt-1', f'pal-opt-{n - 1}') and not await page.evaluate(OPEN) and await page.evaluate('document.activeElement.id') == 'q', f'{a0} {a1} {a2} of {n}')
+        await page.keyboard.press('Control+p'); await page.keyboard.type('orbits mars'); await page.wait_for_timeout(150)
+        first = (await page.evaluate(OPTS))[:1]
+        await page.keyboard.press('Enter'); await page.wait_for_timeout(400)
+        record('Navigation', 'Ctrl+P runs commands: "orbits mars" brings Orbits forward with Mars selected',
+               first == ['Orbits: select Mars'] and 'Mars' in await page.inner_text('#info') and await page.is_visible('#orrery'), json.dumps(first))
+        await page.keyboard.press('Control+p'); await page.wait_for_timeout(150); viewing = await page.evaluate(OPTS); await page.keyboard.press('Escape')
+        await page.click('nav.tabs a[data-view=notes]'); await page.click('#pane [data-act=edit]'); await page.wait_for_selector('.cm-editor #body', timeout=8000)
+        await page.keyboard.press('Control+p'); await page.wait_for_timeout(150); editing_cmds = await page.evaluate(OPTS); await page.keyboard.press('Escape')
+        record('Navigation', 'Commands fit the moment: Edit while reading, Save and Cancel while editing',
+               'Edit this note' in viewing and 'Save note' not in viewing and 'Save note' in editing_cmds and 'Cancel editing' in editing_cmds and 'Edit this note' not in editing_cmds)
+        await page.keyboard.press('Control+p'); await page.keyboard.type('cancel editing'); await page.keyboard.press('Enter'); await page.wait_for_timeout(300)
+        await page.keyboard.press('Control+Shift+f'); await page.keyboard.type('"ground track" 51.6'); await page.wait_for_timeout(200)
+        labels = await page.evaluate(OPTS)
+        snip = await page.inner_html('.pal-list [role=option] .pal-snip') if labels else ''
+        await page.keyboard.press('Enter'); await page.wait_for_timeout(500)
+        record('Navigation', 'Ctrl+Shift+F finds text inside notes ("a phrase" plus words) with the matches marked',
+               labels == ['ISS'] and '<mark>ground track</mark>' in snip and '<mark>51.6</mark>' in snip, json.dumps(labels))
+        record('Navigation', 'Opening a search result marks the words in the note', await page.inner_text('#pane h1') == 'ISS' and await page.locator('#pane mark.search-hit').count() >= 3)
+        await page.keyboard.press('Control+Shift+f'); await page.keyboard.type('#orbits'); await page.wait_for_timeout(200)
+        tagged = sorted(await page.evaluate(OPTS)); await page.keyboard.press('Escape')
+        record('Navigation', 'A #tag in search keeps only notes with that tag', tagged == ["Kepler's laws", 'Orbital elements'], json.dumps(tagged))
+        await page.keyboard.press('Control+o'); await page.wait_for_timeout(150)
+        serious = await axe_serious(page)
+        record('Accessibility', 'axe WCAG 2.2 AA, palette open, desktop', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await page.keyboard.press('Escape')
+        await page.click('#new'); await page.fill('#title', '<img src=x onerror="window.__xss=21">orbitxss')
+        await fill_body(page, '<script>window.__xss=22</script> orbitxss <svg onload="window.__xss=23"> [[<b>x</b>]]'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        bad = 0
+        for keys in ('Control+o', 'Control+Shift+f'):
+            await page.keyboard.press(keys); await page.keyboard.type('orbitxss'); await page.wait_for_timeout(250)
+            bad += await page.locator('.pal-list img, .pal-list script, .pal-list svg, .pal-list b').count()
+            await page.keyboard.press('Escape')
+        record('Security', 'XSS: hostile note titles and text in switcher and search results stay text', bad == 0 and not await page.evaluate('window.__xss'), f'injected={bad}')
+        record('Navigation', 'No script errors in the palette', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b, 390, 844)
+        await page.click('#palbtn'); await page.click('[data-mode=search]'); await page.keyboard.type('eccentric'); await page.wait_for_timeout(250)
+        found = await page.evaluate(OPTS)
+        over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        serious = await axe_serious(page)
+        await page.locator('.pal-list [role=option]').first.click(); await page.wait_for_timeout(400)
+        record('Navigation', 'Phones: the Search button opens the palette; tapping a result opens the note',
+               found[:1] == ['Planets'] and await page.is_visible('#v-notes') and await page.inner_text('#pane h1') == 'Planets' and over <= 0, f'{json.dumps(found)} overflow={over}')
+        record('Accessibility', 'axe WCAG 2.2 AA, palette open, phone', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await ctx.close()
+
         ctx, page, errors = await fresh(b)
         await page.keyboard.press('/')
         record('Accessibility', 'Keyboard: / focuses search', await page.evaluate("document.activeElement.id") == 'q')

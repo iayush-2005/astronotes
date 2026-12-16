@@ -1,0 +1,31 @@
+/* The palette dialog (quick switcher, commands, search). */
+dialog.palette {
+  width: min(640px, calc(100vw - 24px)); max-height: min(560px, calc(100dvh - 48px));
+  margin: max(8vh, 12px) auto auto; padding: 0;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 24px 70px #000a; overflow: hidden; flex-direction: column;
+}
+dialog.palette[open] { display: flex; }
+dialog.palette::backdrop { background: #04060acc; }
+.pal-modes { display: flex; gap: 4px; padding: 10px 10px 0; flex-wrap: wrap; }
+.pal-modes button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--mute); cursor: pointer; font-size: 14px; }
+.pal-modes button[aria-pressed=true] { background: var(--panel2); color: var(--ink); border-color: #3a4358; }
+.pal-input { margin: 10px; min-height: 48px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); font-size: 17px; }
+.pal-input:focus-visible { outline: 2px solid var(--ice); outline-offset: 0; }
+.pal-list { list-style: none; margin: 0; padding: 0 6px 6px; overflow: auto; flex: 1 1 auto; min-height: 0; }
+.pal-list li[role=option] { padding: 9px 12px; border-radius: 9px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.pal-list li[aria-selected=true] { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+.pal-row { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
+.pal-label { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-hint { color: var(--mute); font-size: 13px; flex: none; font-family: 'IBM Plex Mono', monospace; }
+.pal-create .pal-label { color: var(--accent); }
+.pal-snip { color: var(--mute); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette mark, mark.search-hit { background: #ff6a3d40; color: var(--ink); border-radius: 3px; padding: 0 1px; }
+.pal-empty { padding: 14px 12px; color: var(--mute); }
+.pal-foot { margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--mute); font-size: 13px; }
+.pal-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+@media (hover: none) { .pal-foot { display: none; } }
+#palbtn { padding: 6px 12px; }
+#palbtn svg { flex: none; }
+#palbtn kbd { font: 12px 'IBM Plex Mono', monospace; color: var(--mute); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+@media (max-width: 560px) { #palbtn kbd, #palbtn .lbl { display: none; } }

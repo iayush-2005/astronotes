@@ -16,7 +16,8 @@ header.top{display:flex;align-items:center;gap:12px 20px;padding:10px clamp(12px
 nav.tabs{display:flex;gap:4px;flex-wrap:wrap}
 nav.tabs a{padding:8px 16px;border-radius:999px;color:var(--mute);text-decoration:none;min-height:44px;display:inline-flex;align-items:center;font-weight:500}
 nav.tabs a[aria-current=page]{background:var(--panel2);color:var(--ink)}
-.ver{margin-left:auto;color:var(--mute);font-size:13px}
+.ver{color:var(--mute);font-size:13px}
+#palbtn{margin-left:auto}
 /* Sections adapt to the width they are given: the page in single-view mode, a pane in the pane layout. */
 main{container-type:inline-size}
 html.dock-pending main{visibility:hidden}

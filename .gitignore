@@ -7,3 +7,4 @@ _site/
 .qa-assets/
 qa/accuracy/data/
 __pycache__/
+qa/results.json

@@ -228,7 +228,7 @@ async def main():
         fps = await page.evaluate("new Promise(r => { let n = 0; const t0 = performance.now(); const f = () => { n++; performance.now() - t0 < 3000 ? requestAnimationFrame(f) : r(n / 3); }; requestAnimationFrame(f); })")
         record('Performance', 'Orbit animation frame rate (headless, software rendering)', fps >= 30, f'{fps:.0f} fps')
         record('Resilience', 'Rust build missing: falls back to JavaScript engine and says so', 'JavaScript' in await page.inner_text('#engine'))
-        await page.click('#orrery', position={'x': 700, 'y': 450})
+        await page.click('#orrery')   # centre of the canvas, whatever size its pane is
         await page.click('#pick [data-i="1"]'); await page.wait_for_timeout(300)
         record('Functional', 'Selecting Venus shows distance, light time and next close approach', 'Venus' in await page.inner_text('#info') and 'Next closest' in await page.inner_text('#info'))
         await page.evaluate("location.hash = '#live'"); await page.wait_for_timeout(8000)
@@ -315,6 +315,55 @@ async def main():
                 over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
                 record('Responsive', f'No sideways scrolling, {view} view, {tag}', over <= 0, f'{over}px overflow')
             await ctx.close()
+        # ---------- pane layout (v2 milestone 2) ----------
+        GROUPS = "[...document.querySelectorAll('.dv-groupview')].map(g => [...g.querySelectorAll('.dv-tab')].map(t => t.dataset.tabPanelId))"
+        DEFAULT = [['files'], ['note'], ['orbits', 'live']]
+        SPLIT = [['files'], ['note'], ['orbits'], ['live']]
+        ctx, page, errors = await fresh(b)
+        reqs = []; page.on('request', lambda r: reqs.append(r.url))
+        g = await page.evaluate(GROUPS)
+        record('Layout', 'Wide screen opens in panes: Files | Note | Orbits with Live data behind it', g == DEFAULT, json.dumps(g))
+        live = page.locator('.dv-tab[data-tab-panel-id=live]'); bb = await page.locator('.pane-host[data-pane=orbits]').bounding_box()
+        await live.hover(); await page.mouse.down()
+        await page.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.6, steps=8)
+        await page.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.92, steps=8)
+        await page.mouse.up(); await page.wait_for_timeout(2500)
+        g = await page.evaluate(GROUPS)
+        d1 = await page.inner_text('#date'); await page.wait_for_timeout(600); d2 = await page.inner_text('#date')
+        record('Layout', 'Dragging a tab splits the pane; the orbit model and ISS tracker run side by side',
+               g == SPLIT and d1 != d2 and 'Simulated' in await page.inner_text('#pilltext'), json.dumps(g))
+        await page.wait_for_timeout(600); await page.reload(); await page.wait_for_timeout(1200)
+        g = await page.evaluate(GROUPS)
+        record('Layout', 'The arrangement is remembered after a reload', g == SPLIT, json.dumps(g))
+        await page.focus('.dv-tab[data-tab-panel-id=files]'); await page.keyboard.press('Delete'); await page.wait_for_timeout(400)
+        closed = 'files' not in json.dumps(await page.evaluate(GROUPS))
+        await page.click('#pane [data-act=edit]'); await page.fill('#title', 'Edited with Files closed'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(400)
+        saved = await note_body(page, 'Edited with Files closed') is not None
+        await page.click('#pane h1'); await page.keyboard.press('/'); await page.wait_for_timeout(400)
+        back = 'files' in json.dumps(await page.evaluate(GROUPS)) and await page.evaluate('document.activeElement.id') == 'q'
+        record('Layout', 'Delete closes the focused tab; the app keeps working; / brings Files back', closed and saved and back, f'closed={closed} saved={saved} back={back}')
+        await page.locator('.dv-tab[data-tab-panel-id=orbits] .dv-default-tab-action').click(); await page.wait_for_timeout(300)
+        await page.click('nav.tabs a[data-view=orbits]'); await page.wait_for_timeout(400)
+        record('Layout', 'A header link reopens a closed pane and marks it current',
+               'orbits' in json.dumps(await page.evaluate(GROUPS)) and await page.evaluate("document.querySelector('nav.tabs a[aria-current]')?.dataset.view") == 'orbits')
+        await page.click('#resetlayout'); await page.wait_for_timeout(500)
+        record('Layout', 'Reset layout restores the default arrangement', await page.evaluate(GROUPS) == DEFAULT)
+        bad = ['{"grid":{"root":{"type":"leaf","data":{"views":["evil"]}}},"panels":{"evil":{"id":"evil"}}}', 'not json', '"<img src=x onerror=window.__xss=1>"',
+               json.dumps({'grid': {'root': {'type': 'leaf', 'data': {'views': ['note', 'note']}}}, 'panels': {'note': {'id': 'note'}}})]
+        survived = True
+        for v in bad:
+            await page.evaluate("v => localStorage.setItem('astronotes.layout.v1', v)", v); await page.reload(); await page.wait_for_timeout(900)
+            survived = survived and await page.evaluate(GROUPS) == DEFAULT and not await page.evaluate('window.__xss')
+        record('Layout', 'A damaged or hostile saved layout is ignored; the default loads', survived)
+        record('Layout', 'No script errors while arranging panes', not errors, '; '.join(errors)[:200])
+        record('Layout', 'Wide screens load the pane code', any('/assets/dock-' in u for u in reqs))
+        await ctx.close()
+        ctx, page, errors = await fresh(b, 390, 844)
+        reqs = []; page.on('request', lambda r: reqs.append(r.url)); await page.reload(); await page.wait_for_timeout(900)
+        record('Layout', 'Phones keep one section at a time and never download the pane code',
+               await page.locator('.dv-groupview').count() == 0 and not any('/assets/dock-' in u for u in reqs) and await page.is_visible('#v-notes'))
+        await ctx.close()
+
         ctx, page, errors = await fresh(b)
         await page.keyboard.press('/')
         record('Accessibility', 'Keyboard: / focuses search', await page.evaluate("document.activeElement.id") == 'q')
@@ -322,8 +371,13 @@ async def main():
         record('Accessibility', 'Keyboard: Tab from search reaches the New button', await page.evaluate("document.activeElement.id") == 'new', await page.evaluate("document.activeElement.id || document.activeElement.tagName"))
         t = await page.evaluate("performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd")
         record('Performance', 'Page interactive (DOMContentLoaded, local server)', t < 1500, f'{t:.0f} ms')
-        size = sum(p.stat().st_size for p in SHIPPED)
-        record('Performance', 'Page weight (HTML + JS + CSS, before gzip)', size < 150_000, f'{size/1024:.0f} KB in {len(SHIPPED)} files')
+        import gzip
+        gz = lambda files: sum(len(gzip.compress(f.read_bytes(), 9)) for f in files)
+        first = [f for f in SHIPPED if f.name in ('index.html', 'config.js', 'sync-core.js') or f.name.startswith('index-')]
+        panes = [f for f in SHIPPED if f.name.startswith('dock-')]
+        size, extra = gz(first), gz(panes)
+        record('Performance', 'First load (HTML + app JS + CSS), gzipped, under 60 KB', size < 60_000 and len(first) == 5, f'{size/1024:.0f} KB in {len(first)} files')
+        record('Performance', 'Pane layout code (wide screens only), gzipped, under 120 KB', 0 < extra < 120_000, f'{extra/1024:.0f} KB in {len(panes)} files')
         await ctx.close(); await b.close()
     out = ROOT / 'qa' / 'results.json'; out.write_text(json.dumps(results, indent=1))
     print(f"\n{sum(r['result'] == 'pass' for r in results)}/{len(results)} passed")

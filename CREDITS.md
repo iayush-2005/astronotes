@@ -5,6 +5,7 @@ checked automatically by `npm run licenses` on every pull request.
 
 | Project | Used for | Licence | How it is included |
 | --- | --- | --- | --- |
+| [Dockview](https://dockview.dev) 8.11.1 (`dockview-core`, plus the stylesheet from `dockview`) | Tabs and split panes on wide screens | MIT | npm, bundled by Vite into a file only wide screens download |
 | [KaTeX](https://katex.org) 0.19.1 | Math rendering | MIT | jsDelivr CDN, pinned with SRI hashes |
 | [IBM Plex Sans / Mono](https://github.com/IBM/plex), [Sora](https://github.com/sora-xor/sora-font) | Fonts | SIL Open Font License 1.1 | Google Fonts |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) | Rust ↔ JavaScript bridge | MIT / Apache-2.0 | Rust crate, compiled into pkg/ |

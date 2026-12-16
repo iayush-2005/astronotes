@@ -1,7 +1,7 @@
 {
   "name": "astronotes",
   "private": true,
-  "version": "2.0.0-m1",
+  "version": "2.0.0-m2",
   "type": "module",
   "description": "Personal astronomy notebook: linked Markdown notes, orbit model, live space data.",
   "license": "MIT",
@@ -21,5 +21,9 @@
   },
   "engines": {
     "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "dockview": "^8.11.1",
+    "dockview-core": "^8.11.1"
   }
 }

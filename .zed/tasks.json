@@ -1,10 +1,12 @@
 // AstroNotes tasks: open with "task: spawn" (Alt+Shift+T) and pick one.
 [
-  { "label": "Serve site (build Rust first)", "command": "make serve", "use_new_terminal": true, "allow_concurrent_runs": false },
+  { "label": "Dev server (hot reload, localhost:8000)", "command": "make dev", "use_new_terminal": true, "allow_concurrent_runs": false },
+  { "label": "Serve production build (localhost:8000)", "command": "make serve", "use_new_terminal": true, "allow_concurrent_runs": false },
   { "label": "Build Rust to WebAssembly", "command": "make wasm" },
-  { "label": "Rust tests", "command": "make test" },
-  { "label": "QA suite (56 checks)", "command": "make qa" },
+  { "label": "Type check", "command": "make typecheck" },
+  { "label": "Unit tests (Rust + TypeScript + sync)", "command": "make test" },
+  { "label": "QA suite (56 browser checks)", "command": "make qa" },
   { "label": "Test everything", "command": "make check" },
-  { "label": "Deploy to GitHub Pages", "command": "make deploy MSG=\"${ZED_SELECTED_TEXT:Update AstroNotes}\"" },
+  { "label": "Open pull request", "command": "make pr MSG=\"${ZED_SELECTED_TEXT:Update AstroNotes}\"" },
   { "label": "Open live site URL", "command": "make url" }
 ]

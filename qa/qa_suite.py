@@ -1,8 +1,7 @@
 """AstroNotes automated QA suite (Playwright + axe-core).
 
-Run:  pip install playwright && playwright install chromium
-      npm pack axe-core katex@0.19.1   (unpack next to this file, see paths below)
-      python3 qa/qa_suite.py
+Run:  npm run build                 (the suite tests the built site in dist/, served over HTTP)
+      make qa                           (fetches axe-core and KaTeX, then runs this file)
 
 Outside requests are intercepted: KaTeX is served from the npm package (which also
 proves the integrity hashes match), the ISS API is either mocked or blocked, and
@@ -11,7 +10,19 @@ import asyncio, json, pathlib, sys
 from playwright.async_api import async_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGE = (ROOT / 'index.html').as_uri()
+DIST = ROOT / 'dist'
+if not (DIST / 'index.html').exists():
+    sys.exit('dist/index.html not found: run "npm run build" first (make qa does this).')
+
+# Serve dist/ over HTTP on a free port, like GitHub Pages does.
+import functools, http.server, threading
+_handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(DIST))
+_handler.func.log_message = lambda *a: None
+_server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _handler)
+threading.Thread(target=_server.serve_forever, daemon=True).start()
+ORIGIN = f'http://127.0.0.1:{_server.server_address[1]}'
+PAGE = ORIGIN + '/index.html'
+SHIPPED = sorted(p for p in DIST.rglob('*') if p.suffix in ('.html', '.js', '.css') and 'pkg' not in p.parts)
 KATEX = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/k19/package/dist')
 AXE = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else '/tmp/axe/package/axe.min.js').read_text()
 results = []
@@ -90,7 +101,7 @@ async def routes(page, iss='block', drive=None):
             else:
                 body = dict(ISS_MOCK, timestamp=int(time.time()))
             return await route.fulfill(json=body, headers={'Access-Control-Allow-Origin': '*'})
-        if url.startswith('file://'):
+        if url.startswith(ORIGIN):
             return await route.continue_()
         return await route.abort()
     await page.route('**/*', handle)
@@ -186,9 +197,9 @@ async def main():
         await page.click('#list li:first-child button'); await page.wait_for_timeout(300)
         x = await page.evaluate("window.__xss")
         record('Security', 'XSS: malicious imported backup (id, title) is inert', x == 0, f'flag={x}')
-        src = (ROOT / 'index.html').read_text().lower()
         import re
-        raw = (ROOT / 'index.html').read_text()
+        raw = '\n'.join(p.read_text() for p in SHIPPED)       # everything a visitor downloads
+        src = raw.lower()
         pats = {'NASA/demo key': r'api_key=|DEMO_KEY', 'Google API key': r'AIza[0-9A-Za-z_-]{30,}', 'GitHub token': r'gh[pousr]_[0-9A-Za-z]{30,}',
                 'OpenAI-style key': r'sk-[0-9A-Za-z]{20,}', 'AWS key': r'AKIA[0-9A-Z]{16}', 'Bearer token': r'Bearer [0-9A-Za-z._-]{20,}', 'password literal': r'password\s*[:=]\s*["\']'}
         leaks = [k for k, p in pats.items() if re.search(p, raw)]
@@ -310,9 +321,9 @@ async def main():
         await page.keyboard.press('Tab')
         record('Accessibility', 'Keyboard: Tab from search reaches the New button', await page.evaluate("document.activeElement.id") == 'new', await page.evaluate("document.activeElement.id || document.activeElement.tagName"))
         t = await page.evaluate("performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd")
-        record('Performance', 'Page interactive (DOMContentLoaded, local file)', t < 1500, f'{t:.0f} ms')
-        size = (ROOT / 'index.html').stat().st_size
-        record('Performance', 'Page weight (single HTML file, before gzip)', size < 150_000, f'{size/1024:.0f} KB')
+        record('Performance', 'Page interactive (DOMContentLoaded, local server)', t < 1500, f'{t:.0f} ms')
+        size = sum(p.stat().st_size for p in SHIPPED)
+        record('Performance', 'Page weight (HTML + JS + CSS, before gzip)', size < 150_000, f'{size/1024:.0f} KB in {len(SHIPPED)} files')
         await ctx.close(); await b.close()
     out = ROOT / 'qa' / 'results.json'; out.write_text(json.dumps(results, indent=1))
     print(f"\n{sum(r['result'] == 'pass' for r in results)}/{len(results)} passed")

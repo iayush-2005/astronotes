@@ -1,0 +1,709 @@
+// AstroNotes app shell. Pure logic lives in typed modules under ./lib; this file wires the UI.
+// It moves to TypeScript piece by piece in later milestones.
+import { esc, unesc, store, uid, ago, loadScript } from './lib/util';
+import { PL, EARTH, VALID, jsEngine, loadRustEngine, jdNow, jdDate, fmtDate } from './lib/engine';
+import { INK, MUTE, ACC, ICE, niceTicks, plot } from './lib/chart';
+import { createMarkdown, stripCode, tagsOf, linksOf } from './lib/markdown';
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let toastTimer;
+function toast(msg, action, fn) {
+  $('#toastmsg').textContent = msg;
+  const b = $('#toastbtn');
+  b.hidden = !action; b.textContent = action || ''; b.onclick = () => { $('#toast').hidden = true; fn && fn(); };
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, action ? 7000 : 3500);
+}
+/* ---------- orbit engine (JavaScript twin of the Rust crate) ---------- */
+const rad = d => d * Math.PI / 180;
+let engine = jsEngine;
+const paths = PL.map(p => engine.orbit_path(p.i, 180));
+// Use the Rust → WebAssembly engine when its build (pkg/) is present; the JS twin otherwise.
+loadRustEngine().then(r => { if (r) engine = r; setEngineBadge(); if (r) refreshInfo(true); });
+function setEngineBadge() {
+  const b = $('#engine');
+  b.classList.toggle('rust', engine.kind === 'rust');
+  b.lastChild.textContent = engine.kind === 'rust' ? 'Engine: Rust, compiled to WebAssembly' : 'Engine: JavaScript (Rust build not found)';
+}
+
+const sim = { jd: jdNow(), speed: 30, dir: 1, playing: !reduced };
+
+/* stars, drawn the same every time */
+const STARS = (() => { let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; return Array.from({ length: 260 }, () => ({ x: r(), y: r(), a: 0.15 + r() * 0.55, z: r() < 0.1 ? 1.6 : 1 })); })();
+
+class Orrery {
+  constructor(cv, opt = {}) { this.cv = cv; this.mini = !!opt.mini; this.mode = opt.mode || 'compressed'; this.hits = []; }
+  scale(R) {
+    if (this.mode === 'inner') return r => R * r / 1.72;
+    if (this.mode === 'outer') return r => R * r / 31;
+    return r => R * Math.sqrt(r / 30.6);
+  }
+  draw(jd, sel) {
+    const cv = this.cv, w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const d = devicePixelRatio || 1;
+    if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+    const c = cv.getContext('2d');
+    c.setTransform(d, 0, 0, d, 0, 0);
+    c.fillStyle = '#06080c'; c.fillRect(0, 0, w, h);
+    for (const s of STARS) { c.fillStyle = `rgba(255,255,255,${s.a})`; c.fillRect(s.x * w, s.y * h, s.z, s.z); }
+    const cx = w / 2, cy = h / 2 + (this.mini ? 0 : 14), R = Math.min(w, h) / 2 - (this.mini ? 16 : 40);
+    const sc = this.scale(R), lim = R * 1.5;
+    const proj = (x, y) => { const r = Math.hypot(x, y), a = Math.atan2(y, x), s = sc(r); return [cx + s * Math.cos(a), cy - s * Math.sin(a), s]; };
+    // Sun
+    const g = c.createRadialGradient(cx, cy, 0, cx, cy, this.mini ? 22 : 40);
+    g.addColorStop(0, 'rgba(255,197,107,.55)'); g.addColorStop(1, 'rgba(255,197,107,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(cx, cy, this.mini ? 22 : 40, 0, 7); c.fill();
+    c.fillStyle = '#ffc56b'; c.beginPath(); c.arc(cx, cy, this.mini ? 5 : 8, 0, 7); c.fill();
+    // orbits
+    c.lineWidth = 1;
+    PL.forEach((p, i) => {
+      if (sc(p.a) > lim) return;
+      const pts = paths[i];
+      c.strokeStyle = i === sel ? p.c + 'aa' : 'rgba(150,170,210,.2)';
+      c.beginPath();
+      for (let k = 0; k < pts.length; k += 2) { const [x, y] = proj(pts[k], pts[k + 1]); k ? c.lineTo(x, y) : c.moveTo(x, y); }
+      c.stroke();
+    });
+    // planets
+    const pos = engine.positions(jd), at = [];
+    PL.forEach((p, i) => { at[i] = proj(pos[2 * i], pos[2 * i + 1]); });
+    if (!this.mini && sel !== EARTH && at[sel][2] <= lim) {
+      c.setLineDash([4, 5]); c.strokeStyle = 'rgba(124,200,255,.55)';
+      c.beginPath(); c.moveTo(at[EARTH][0], at[EARTH][1]); c.lineTo(at[sel][0], at[sel][1]); c.stroke(); c.setLineDash([]);
+    }
+    this.hits = [];
+    c.font = (this.mini ? 11 : 13) + 'px "IBM Plex Sans", sans-serif'; c.textBaseline = 'middle';
+    PL.forEach((p, i) => {
+      const [x, y, s] = at[i];
+      if (s > lim) return;
+      const r = this.mini ? p.r * 0.8 : p.r;
+      if (p.n === 'Saturn') { c.strokeStyle = p.c + 'bb'; c.beginPath(); c.ellipse(x, y, r * 2.1, r * 0.7, -0.4, 0, 7); c.stroke(); }
+      c.fillStyle = p.c; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+      if (i === sel && !this.mini) { c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r + 6, 0, 7); c.stroke(); c.lineWidth = 1; }
+      this.hits.push({ i, x, y });
+      if (this.mini && i < 2) return;
+      c.fillStyle = i === sel ? INK : MUTE;
+      c.textAlign = x > w - 70 ? 'right' : 'left';
+      c.fillText(p.n, x + (x > w - 70 ? -(r + 6) : r + 6), y - r - 6);
+    });
+  }
+  hit(x, y) { let best = null, bd = 18; for (const h of this.hits) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h.i; } } return best; }
+}
+
+/* ---------- tiny chart library ---------- */
+const charts = new Map();
+const chartRO = new ResizeObserver(es => es.forEach(e => { const f = charts.get(e.target); f && f(); }));
+function chart(cv, fn) { charts.set(cv, fn); chartRO.observe(cv); fn(); }
+function drawKepler(cv) {
+  plot(cv, {
+    xlog: 1, ylog: 1, xd: [0.25, 60], yd: [0.15, 400], padL: 52,
+    xt: [0.3, 1, 3, 10, 30].map(v => ({ v, l: v + ' AU' })), yt: [0.2, 1, 10, 100].map(v => ({ v, l: v + ' yr' })),
+    series: [{ type: 'line', pts: [[0.25, 0.125], [60, 464.8]], color: MUTE, dash: [5, 5], w: 1.25 }, { type: 'dots', pts: PL.map(p => [p.a, p.T]), color: ACC, labels: PL.map(p => p.n) }],
+    yl: 'Orbital period vs distance (log–log)'
+  });
+}
+
+/* ---------- markdown renderer (small, safe: escapes everything first) ---------- */
+let notes = [];
+const findNote = t => notes.find(n => n.title.toLowerCase() === t.trim().toLowerCase());
+const { md } = createMarkdown({ noteExists: t => !!findNote(t), katex: () => window.katex });
+
+/* ---------- notes data ---------- */
+const KEY = 'astronotes.v1';
+function samples() {
+  const t = Date.now(), h = 36e5;
+  const S = [
+['Start here', `Welcome to **AstroNotes**, a notebook for astronomy that runs entirely in your browser. The model below is live: it shows where the planets are today.
+
+{{orbit}}
+
+## How notes work
+- Link notes with double brackets: [[Kepler's laws]], [[Orbital elements]], [[Planets]].
+- A link to a note that does not exist yet is orange. Click it to create the note: [[Moon phases]].
+- Tag with a hash, like #howto. Tags appear in the sidebar.
+- Put a tool on its own line to embed it: \`{{orbit}}\` or \`{{chart:kepler}}\`.
+- Write math between dollar signs: $F = G\\frac{m_1 m_2}{r^2}$
+
+## Your data
+Notes are saved in this browser only. Use **Download backup** or **Copy JSON** in the sidebar, and **Import** to load a backup or Obsidian \`.md\` files.
+
+- [x] Open AstroNotes
+- [ ] Write your first note
+- [ ] Deploy to GitHub Pages`],
+["Kepler's laws", `Three rules Johannes Kepler found between 1609 and 1619 from Tycho Brahe's observations of Mars.
+
+1. **Ellipses.** Each planet moves on an ellipse with the Sun at one focus.
+2. **Equal areas.** The Sun–planet line sweeps equal areas in equal times, so planets move fastest at perihelion.
+3. **Harmonic law.** The square of the period is proportional to the cube of the semi-major axis.
+
+$$T^2 = a^3$$
+
+with $T$ in years and $a$ in astronomical units (AU). On log–log axes every planet lands on one straight line of slope 1.5:
+
+{{chart:kepler}}
+
+Newton later showed all three follow from gravity: $T^2 = \\frac{4\\pi^2}{G(M+m)}a^3$
+
+See also [[Orbital elements]] and [[Planets]]. #physics #orbits`],
+['Orbital elements', `Six numbers pin down an orbit and where the body is on it.
+
+| Symbol | Name | What it sets |
+|---|---|---|
+| $a$ | Semi-major axis | Size of the ellipse |
+| $e$ | Eccentricity | Shape: 0 is a circle, near 1 is long and thin |
+| $i$ | Inclination | Tilt against the reference plane |
+| $\\Omega$ | Longitude of ascending node | Where the orbit crosses the plane going north |
+| $\\omega$ | Argument of perihelion | Where the closest point sits |
+| $M$ | Mean anomaly | Where the body is right now |
+
+The orbit model solves **Kepler's equation** for every planet, every frame:
+
+$$M = E - e\\sin E$$
+
+\`\`\`js
+// Newton's method: a few steps are plenty for planets
+let E = M + e * Math.sin(M);
+for (let k = 0; k < 8; k++) E -= (E - e*Math.sin(E) - M) / (1 - e*Math.cos(E));
+\`\`\`
+
+The same function exists in Rust in \`engine/src/lib.rs\`. Related: [[Kepler's laws]]. #orbits #math`],
+['Planets', `Mean distance from the Sun and orbital period, rounded, from JPL's approximate orbital elements.
+
+| Planet | a (AU) | Period (years) | Eccentricity |
+|---|---|---|---|
+| Mercury | 0.39 | 0.24 | 0.206 |
+| Venus | 0.72 | 0.62 | 0.007 |
+| Earth | 1.00 | 1.00 | 0.017 |
+| Mars | 1.52 | 1.88 | 0.093 |
+| Jupiter | 5.20 | 11.86 | 0.048 |
+| Saturn | 9.54 | 29.46 | 0.054 |
+| Uranus | 19.19 | 84.0 | 0.047 |
+| Neptune | 30.07 | 164.8 | 0.009 |
+
+Mars has the most eccentric orbit after Mercury, so its distance from Earth swings widely between close approaches. Open [Orbits](#orbits) and select Mars to see the next one. #solar-system`],
+['ISS', `The International Space Station orbits about 400–420 km up and circles Earth roughly every 93 minutes, at about 27,600 km/h. Its orbit is tilted 51.6° to the equator, so the ground track never passes beyond 51.6° north or south.
+
+Watch it in [Live data](#live). The data comes from the free, keyless \`wheretheiss.at\` API:
+
+\`\`\`js
+const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544');
+const iss = await res.json(); // latitude, longitude, altitude, velocity
+\`\`\`
+
+> Ideas: log every pass over my city; chart altitude over a month to spot reboosts.
+
+#spaceflight #api`],
+['Observing log template', `Copy this note for each night out.
+
+**Date:**
+**Place:**
+**Sky:** clear / hazy / cloudy, Bortle class
+**Equipment:**
+
+## Seen
+- [ ] Moon phase
+- [ ] Planets up tonight
+- [ ] One deep-sky object
+
+## Notes
+The Geminid meteor shower peaks around 13–14 December each year. Best after midnight; look anywhere in the sky. #observing`]
+  ];
+  return S.map(([title, body], k) => ({ id: uid(), title, body, updated: t - k * h * 5, sample: true }));
+}
+{
+  const saved = store.get(KEY, null);
+  notes = saved && Array.isArray(saved.notes) ? saved.notes.filter(n => n && typeof n.title === 'string' && typeof n.body === 'string') : samples();
+}
+function save() {
+  const ok = store.set(KEY, { version: 1, notes });
+  if (ok) scheduleSync();
+  $('#storagewarn').hidden = ok;
+  if (!ok) toast('Not saved: browser storage is off here, so changes vanish when you close the tab. Use Download backup.');
+  return ok;
+}
+
+let tombs = store.get('astronotes.tombs', {});
+const saveTombs = () => store.set('astronotes.tombs', tombs);
+
+/* ---------- notes UI ---------- */
+const ui = store.get('astronotes.ui', {});
+let sel = ui.sel && notes.some(n => n.id === ui.sel) ? ui.sel : (notes[0] || {}).id;
+let editing = null, q = '', tagF = null, lastDeleted = null, minis = [], previewTimer = 0;
+
+function visible() {
+  const ql = q.toLowerCase();
+  return notes.filter(n => (!ql || (n.title + '\n' + n.body).toLowerCase().includes(ql)) && (!tagF || tagsOf(n.body).includes(tagF)))
+    .sort((a, b) => b.updated - a.updated);
+}
+function renderSide() {
+  const counts = {};
+  notes.forEach(n => tagsOf(n.body).forEach(t => counts[t] = (counts[t] || 0) + 1));
+  const tags = Object.keys(counts).sort();
+  $('#tags').innerHTML = tags.length ? `<button class="chip" data-tag="" aria-pressed="${!tagF}">All</button>` + tags.map(t => `<button class="chip" data-tag="${esc(t)}" aria-pressed="${tagF === t}">#${esc(t)} ${counts[t]}</button>`).join('') : '';
+  const v = visible();
+  $('#list').innerHTML = v.length ? v.map(n => `<li><button data-id="${esc(n.id)}" aria-current="${n.id === sel}"><b>${esc(n.title)}</b><small>${esc(ago(n.updated))} · ${esc(stripCode(n.body).replace(/[#*>`\[\]{}$|-]/g, ' ').replace(/\s+/g, ' ').slice(0, 70))}</small></button></li>`).join('')
+    : `<li class="hint" style="padding:8px 12px">No notes match.</li>`;
+  $('#samplehint').hidden = !notes.some(n => n.sample);
+}
+function select(id) {
+  sel = id; editing = null; store.set('astronotes.ui', { sel });
+  renderSide(); renderPane();
+}
+function renderPane() {
+  minis = [];
+  const n = notes.find(x => x.id === sel), pane = $('#pane');
+  if (editing) return renderEditor(pane);
+  if (!n) { pane.innerHTML = `<div class="empty"><h2 style="color:var(--ink)">No note selected</h2><p>Pick a note on the left or start a new one.</p><button class="btn primary" data-act="new">New note</button></div>`; return; }
+  const out = linksOf(n.body).length, back = notes.filter(x => x.id !== n.id && linksOf(x.body).includes(n.title.toLowerCase()));
+  pane.innerHTML = `<article class="note">
+    <div class="note-head"><h1>${esc(n.title)}</h1><button class="btn" data-act="edit">Edit</button><button class="btn ghost danger" data-act="del">Delete</button></div>
+    <div class="meta">Edited ${esc(ago(n.updated))} · ${out} link${out === 1 ? '' : 's'} out · ${back.length} backlink${back.length === 1 ? '' : 's'}</div>
+    <div class="md">${md(n.body)}</div>
+    <section class="backlinks"><h2>Linked from</h2>${back.length ? `<ul>${back.map(b => `<li><a href="#" class="wl" data-note="${esc(b.title)}">${esc(b.title)}</a></li>`).join('')}</ul>` : '<p class="hint">No other note links here yet.</p>'}</section>
+  </article>`;
+  mountEmbeds(pane);
+}
+function mountEmbeds(root) {
+  root.querySelectorAll('figure.embed').forEach(f => {
+    const cv = f.querySelector('canvas'), cap = f.querySelector('figcaption');
+    if (f.dataset.kind === 'orbit') {
+      minis.push(new Orrery(cv, { mini: true })); miniAt = -1e9;
+      cap.innerHTML = `<span>Where the planets are today</span><a href="#orbits">Open full model</a>`;
+    } else {
+      cv.style.height = '280px'; cv.style.background = 'var(--panel)';
+      chart(cv, () => drawKepler(cv));
+      cap.innerHTML = `<span>Dots: the eight planets. Dashed line: T = a<sup>1.5</sup>.</span>`;
+    }
+  });
+}
+function renderEditor(pane) {
+  const n = notes.find(x => x.id === sel);
+  const draft = editing.draft || { title: n.title, body: n.body };
+  pane.innerHTML = `<div class="note" style="max-width:none">
+    <div class="note-head"><input class="title-in" id="title" value="${esc(draft.title)}" aria-label="Title" style="flex:1 1 300px"><button class="btn primary" data-act="save">Save</button><button class="btn" data-act="cancel">Cancel</button></div>
+    <p class="hint" style="margin-top:8px">Ctrl+S saves, Esc cancels · [[Link]] · #tag · $math$ · {{orbit}} · {{chart:kepler}}</p>
+    <div class="editor"><textarea id="body" spellcheck="true" aria-label="Note text in Markdown">${esc(draft.body)}</textarea><div class="preview md" id="preview" aria-label="Preview"></div></div>
+  </div>`;
+  const upd = () => {
+    if (!editing || !$('#body')) return;            // editor already closed (saved or cancelled)
+    editing.draft = { title: $('#title').value, body: $('#body').value };
+    store.set('astronotes.draft', { id: sel, ...editing.draft });
+    minis = [];
+    $('#preview').innerHTML = md(editing.draft.body);
+    mountEmbeds($('#preview'));
+  };
+  clearTimeout(previewTimer);
+  $('#body').addEventListener('input', () => { clearTimeout(previewTimer); previewTimer = setTimeout(upd, 150); });
+  $('#title').addEventListener('input', () => { editing.draft = { title: $('#title').value, body: $('#body').value }; store.set('astronotes.draft', { id: sel, ...editing.draft }); });
+  $('#preview').innerHTML = md(draft.body); mountEmbeds($('#preview'));
+  $('#body').focus();
+}
+function uniqueTitle(t, skipId) { let name = t.trim() || 'Untitled note', k = 2; while (notes.some(n => n.id !== skipId && n.title.toLowerCase() === name.toLowerCase())) name = `${t.trim() || 'Untitled note'} (${k++})`; return name; }
+function saveEdit() {
+  if (!editing) return;
+  let n = notes.find(x => x.id === sel);
+  if (!n) { n = { id: sel, title: '', body: '', updated: 0 }; notes.push(n); }   // deleted on another device while being edited
+  const title = uniqueTitle($('#title').value, n.id), body = $('#body').value, old = n.title;
+  let relinked = 0;
+  if (old.toLowerCase() !== title.toLowerCase()) {
+    const re = new RegExp('\\[\\[' + old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\|[^\\]]+)?\\]\\]', 'gi');
+    notes.forEach(o => { if (o.id !== n.id && re.test(o.body)) { o.body = o.body.replace(re, (m, a) => `[[${title}${a || ''}]]`); relinked++; } });
+  }
+  Object.assign(n, { title, body, updated: Date.now() }); delete n.sample;
+  clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); const ok = save(); renderSide(); renderPane();
+  if (ok) toast(relinked ? `Saved. Updated links in ${relinked} other note${relinked > 1 ? 's' : ''}.` : 'Saved.');
+}
+function cancelEdit() {
+  const n = notes.find(x => x.id === sel);
+  if (n && editing.fresh && !n.body.trim()) { tombs[n.id] = Date.now(); saveTombs(); notes = notes.filter(x => x !== n); sel = (visible()[0] || {}).id; save(); }
+  clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); renderSide(); renderPane();
+}
+function newNote(title = '') {
+  const n = { id: uid(), title: uniqueTitle(title || 'Untitled note'), body: '', updated: Date.now() };
+  notes.push(n); save(); q = ''; $('#q').value = ''; tagF = null;
+  sel = n.id; editing = { fresh: true }; renderSide(); renderPane();
+  if (!title) $('#title').select();
+}
+function openTitle(t) {
+  const n = findNote(t);
+  if (n) select(n.id); else { newNote(t); toast(`Created “${t}”. Write it, then Save.`); }
+}
+let delArmed = 0;
+function delNote(btn) {
+  if (Date.now() - delArmed > 3000) { delArmed = Date.now(); btn.textContent = 'Confirm delete'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Delete'; }, 3000); return; }
+  const k = notes.findIndex(x => x.id === sel); if (k < 0) return;
+  lastDeleted = { note: notes[k], index: k };
+  tombs[notes[k].id] = Date.now(); saveTombs();
+  notes.splice(k, 1); save(); sel = (visible()[0] || {}).id; renderSide(); renderPane();
+  toast(`Deleted “${lastDeleted.note.title}”.`, 'Undo', () => { const n = lastDeleted.note; delete tombs[n.id]; saveTombs(); n.updated = Date.now(); notes.splice(lastDeleted.index, 0, n); save(); select(n.id); });
+}
+
+$('#list').addEventListener('click', e => { const b = e.target.closest('button[data-id]'); if (b) select(b.dataset.id); });
+$('#tags').addEventListener('click', e => { const b = e.target.closest('[data-tag]'); if (!b) return; tagF = b.dataset.tag || null; renderSide(); });
+$('#q').addEventListener('input', e => { q = e.target.value; renderSide(); });
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter') { const f = visible()[0]; if (f) select(f.id); } });
+$('#new').addEventListener('click', () => newNote());
+$('#pane').addEventListener('click', e => {
+  const a = e.target.closest('a.wl, a.tag, [data-act]'); if (!a) return;
+  if (a.matches('a.wl')) { e.preventDefault(); if (editing) return; openTitle(unesc(a.dataset.note)); }
+  else if (a.matches('a.tag')) { e.preventDefault(); tagF = a.dataset.tag; renderSide(); }
+  else ({ edit: () => { editing = {}; renderPane(); }, save: saveEdit, cancel: cancelEdit, new: () => newNote(), del: () => delNote(a) })[a.dataset.act]();
+});
+$('#pane').addEventListener('change', e => {
+  const cb = e.target.closest('input[data-line]'); if (!cb || editing) return;
+  const n = notes.find(x => x.id === sel), L = n.body.split('\n'), i = +cb.dataset.line;
+  L[i] = L[i].replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]');
+  n.body = L.join('\n'); n.updated = Date.now(); save(); renderSide();
+});
+document.addEventListener('keydown', e => {
+  if (editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit(); }
+  else if (editing && e.key === 'Escape') cancelEdit();
+  else if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && view === 'notes') { e.preventDefault(); $('#q').focus(); }
+});
+
+// Another tab saved: reload the notes so this tab never writes back a stale copy.
+addEventListener('storage', e => {
+  if (e.key !== KEY || !e.newValue) return;
+  try { tombs = store.get('astronotes.tombs', {}); const d = JSON.parse(e.newValue); if (Array.isArray(d.notes)) { notes = d.notes; if (!notes.some(n => n.id === sel)) { sel = (notes[0] || {}).id; editing = null; } renderSide(); if (!editing) renderPane(); } } catch (err) {}
+});
+
+/* backup */
+const backupJSON = () => JSON.stringify({ app: 'AstroNotes', version: 1, exported: new Date().toISOString(), notes }, null, 2);
+$('#dl').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([backupJSON()], { type: 'application/json' }));
+  a.download = 'astronotes-backup.json'; document.body.appendChild(a); a.click(); a.remove();
+  toast('Download started. If nothing happens, this preview blocks downloads: use Copy JSON.');
+});
+$('#copy').addEventListener('click', () => navigator.clipboard.writeText(backupJSON()).then(() => toast('All notes copied as JSON.'), () => toast('Copy was blocked. Try Download backup.')));
+$('#imp').addEventListener('change', async e => {
+  let added = 0, updated = 0;
+  for (const f of e.target.files) {
+    const text = await f.text();
+    if (/\.json$/i.test(f.name)) {
+      let data; try { data = JSON.parse(text); } catch (err) { toast(`${f.name} is not valid JSON.`); continue; }
+      for (const n of (data.notes || [])) {
+        if (!n || typeof n.title !== 'string' || typeof n.body !== 'string') continue;
+        const cur = notes.find(x => x.id === n.id);
+        if (cur) { if ((n.updated || 0) > cur.updated) { Object.assign(cur, n); updated++; } }
+        else { notes.push({ id: String(n.id || uid()), title: uniqueTitle(n.title), body: n.body, updated: +n.updated || Date.now() }); added++; }
+      }
+    } else { notes.push({ id: uid(), title: uniqueTitle(f.name.replace(/\.(md|txt)$/i, '')), body: text, updated: Date.now() }); added++; }
+  }
+  e.target.value = ''; save(); renderSide(); renderPane();
+  toast(`Imported ${added} new note${added === 1 ? '' : 's'}${updated ? `, updated ${updated}` : ''}.`);
+});
+
+/* ---------- Google Drive sync ---------- */
+// Notes live in a hidden per-app folder in the user's own Drive (scope drive.appdata).
+// The access token stays in memory only; Google requires a click to get a new one.
+const CFG = window.ASTRONOTES_CONFIG || {};
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const SYNC_FILE = 'astronotes.json';
+let sync = Object.assign({ enabled: false, base: {}, fileId: null, last: 0 }, store.get('astronotes.sync', {}));
+let token = null, tokenExp = 0, tokenClient = null, syncing = false, again = false, syncTimer = 0, retryTimer = 0, expiryTimer = 0;
+let syncView = { state: 'unconfigured', detail: '' };
+const saveSync = () => store.set('astronotes.sync', sync);
+
+function renderSync(state, detail = '') {
+  syncView = { state, detail };
+  const box = $('#syncbox'), at = sync.last ? new Date(sync.last).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  const views = {
+    unconfigured: ['', 'Cloud sync is off', `<small>Add a Google Client ID in <code>config.js</code> to sync notes to Google Drive.</small>`],
+    unavailable: ['warn', 'Google sign-in could not load', `<small>${esc(detail || 'Blocked or offline.')}</small><div class="acts"><button class="btn sm" data-sync="load">Try again</button></div>`],
+    signedout: ['', 'Not syncing', `<div class="acts"><button class="btn sm gbtn" data-sync="signin">Sign in with Google</button></div><small>Keeps notes in a private folder in your Google Drive.</small>`],
+    reconnect: ['warn', 'Sync paused', `<div class="acts"><button class="btn sm gbtn" data-sync="signin">Reconnect</button><button class="btn sm ghost" data-sync="signout">Sign out</button></div><small>Google asks for a click about once an hour. Notes still save on this device.</small>`],
+    syncing: ['busy', 'Syncing…', ''],
+    synced: ['ok', `Synced${at ? ' at ' + at : ''}`, `<div class="acts"><button class="btn sm" data-sync="now">Sync now</button><button class="btn sm ghost" data-sync="signout">Sign out</button></div>`],
+    offline: ['warn', 'Offline', `<small>Changes are saved here and will sync when you are back online.</small><div class="acts"><button class="btn sm" data-sync="now">Retry</button></div>`],
+    error: ['warn', 'Sync problem', `<small>${esc(detail)}</small><div class="acts"><button class="btn sm" data-sync="now">Retry</button><button class="btn sm ghost" data-sync="signout">Sign out</button></div>`]
+  };
+  const [cls, title, extra] = views[state];
+  box.innerHTML = `<div class="st ${cls}"><i></i><b>${title}</b></div>${extra}`;
+}
+
+function initGoogle() {
+  if (!CFG.googleClientId) return renderSync('unconfigured');
+  renderSync('syncing', '');
+  loadScript('https://accounts.google.com/gsi/client').then(() => {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CFG.googleClientId, scope: SCOPE, callback: onToken,
+      error_callback: e => renderSync(token ? 'synced' : sync.enabled ? 'reconnect' : 'signedout', '') || (e && e.type === 'popup_failed_to_open' && toast('Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.'))
+    });
+    renderSync(sync.enabled ? 'reconnect' : 'signedout');
+  }).catch(() => renderSync('unavailable', 'This page cannot reach accounts.google.com. Notes still work on this device.'));
+}
+function signIn() {
+  if (!tokenClient) return initGoogle();
+  tokenClient.requestAccessToken({ prompt: sync.enabled ? '' : 'consent' });   // must run inside the click
+}
+function onToken(resp) {
+  if (!resp || resp.error) return renderSync(sync.enabled ? 'reconnect' : 'signedout');
+  if (!google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPE)) { renderSync('error', 'Google Drive permission was not granted, so notes cannot sync.'); return; }
+  token = resp.access_token; tokenExp = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
+  clearTimeout(expiryTimer); expiryTimer = setTimeout(() => { token = null; renderSync('reconnect'); }, Math.max(0, tokenExp - Date.now() - 60e3));
+  const first = !sync.enabled; sync.enabled = true; saveSync();
+  syncNow().then(() => first && toast('Sync is on. Notes now back up to your Google Drive.'));
+}
+function signOut() {
+  const t = token; token = null; clearTimeout(expiryTimer);
+  try { if (t && window.google) google.accounts.oauth2.revoke(t, () => {}); } catch (e) {}
+  sync = { enabled: false, base: {}, fileId: null, last: 0 }; saveSync();
+  renderSync(tokenClient ? 'signedout' : 'unconfigured');
+  toast('Signed out. Your notes stay on this device.');
+}
+
+async function drive(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { Authorization: `Bearer ${token}`, ...(opt.headers || {}) } });
+  if (r.status === 401 || r.status === 403) { const e = new Error('auth'); e.auth = r.status; throw e; }
+  if (r.status === 404) { const e = new Error('missing'); e.missing = true; throw e; }
+  if (!r.ok) throw new Error(`Google Drive answered ${r.status}`);
+  return r;
+}
+async function findFile() {
+  const q = encodeURIComponent(`name='${SYNC_FILE}' and trashed=false`);
+  const j = await (await drive(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id)&pageSize=1`)).json();
+  return (j.files && j.files[0] && j.files[0].id) || null;
+}
+async function upload(data, id) {
+  const body = JSON.stringify(data);
+  if (id) { await drive(`${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }); return id; }
+  const b = 'astronotes' + uid() + uid(), meta = { name: SYNC_FILE, parents: ['appDataFolder'], mimeType: 'application/json' };
+  const multipart = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+  return (await (await drive(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body: multipart })).json()).id;
+}
+
+function scheduleSync(delay = 2000) {
+  if (!token) return;
+  clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, delay);
+}
+async function syncNow() {
+  if (!token) { if (sync.enabled && CFG.googleClientId) renderSync(tokenClient ? 'reconnect' : syncView.state); return; }
+  if (syncing) { again = true; return; }
+  if (!navigator.onLine) return renderSync('offline');
+  syncing = true; clearTimeout(retryTimer); renderSync('syncing');
+  try {
+    let remoteRaw = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { if (!sync.fileId) sync.fileId = await findFile(); remoteRaw = sync.fileId ? await (await drive(`${DRIVE}/files/${encodeURIComponent(sync.fileId)}?alt=media`)).json() : null; break; }
+      catch (e) { if (e.missing && attempt === 0) { sync.fileId = null; continue; } throw e; }
+    }
+    const remote = AstroSync.cleanRemote(remoteRaw);
+    let local = notes.map(n => ({ id: n.id, title: n.title, body: n.body, updated: n.updated, sample: n.sample }));
+    const firstHere = !Object.keys(sync.base).length;
+    if (firstHere && remote.notes.length && local.every(n => n.sample)) local = [];   // a new device: don't copy the samples up
+    const res = AstroSync.merge({ local, remote: remote.notes, base: sync.base, localTombs: tombs, remoteTombs: remote.tombs });
+    const localChanged = !AstroSync.sameSet(notes, res.notes);
+    if (localChanged) {
+      notes = res.notes.map(n => { const old = local.find(o => o.id === n.id); return old && old.sample && old.updated === n.updated ? { ...n, sample: true } : n; });
+      store.set(KEY, { version: 1, notes });
+    }
+    tombs = res.tombs; saveTombs();
+    const remoteChanged = !sync.fileId || !AstroSync.sameSet(remote.notes, res.notes) || JSON.stringify(remote.tombs) !== JSON.stringify(res.tombs);
+    if (remoteChanged) sync.fileId = await upload({ app: 'AstroNotes', version: 1, savedAt: Date.now(), notes: res.notes.map(({ id, title, body, updated }) => ({ id, title, body, updated })), tombs: res.tombs }, sync.fileId);
+    sync.base = res.base; sync.last = Date.now(); saveSync();
+    if (localChanged) {
+      if (!notes.some(n => n.id === sel) && !editing) sel = (visible()[0] || notes[0] || {}).id;
+      renderSide(); if (!editing) renderPane();
+    }
+    if (res.conflicts.length) toast(`${res.conflicts.length} note${res.conflicts.length > 1 ? 's were' : ' was'} edited on two devices. Both versions are kept: look for “(conflict copy)”.`);
+    renderSync('synced');
+  } catch (e) {
+    if (e.auth) { token = null; renderSync('reconnect'); }
+    else if (!navigator.onLine || e instanceof TypeError) { renderSync('offline'); retryTimer = setTimeout(syncNow, 30000); }
+    else { renderSync('error', e.message || 'Unknown error'); retryTimer = setTimeout(syncNow, 60000); }
+  } finally {
+    syncing = false;
+    if (again) { again = false; scheduleSync(500); }
+  }
+}
+$('#syncbox').addEventListener('click', e => {
+  const b = e.target.closest('[data-sync]'); if (!b) return;
+  ({ signin: signIn, signout: signOut, now: syncNow, load: initGoogle })[b.dataset.sync]();
+});
+addEventListener('online', () => syncNow());
+addEventListener('offline', () => token && renderSync('offline'));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
+setInterval(() => { if (token && document.visibilityState === 'visible') syncNow(); }, 60000);
+
+/* ---------- orbits view ---------- */
+let psel = 3, scaleMode = 'compressed';
+const main = new Orrery($('#orrery'));
+$('#pick').innerHTML = PL.map(p => `<button class="chip" data-i="${p.i}" aria-pressed="${p.i === psel}"><span style="color:${p.c}">●</span> ${p.n}</button>`).join('');
+function pickPlanet(i) { psel = i; $$('#pick .chip').forEach(b => b.setAttribute('aria-pressed', +b.dataset.i === i)); refreshInfo(true); }
+$('#pick').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) pickPlanet(+b.dataset.i); });
+$('#orrery').addEventListener('click', e => { const r = e.target.getBoundingClientRect(), i = main.hit(e.clientX - r.left, e.clientY - r.top); if (i !== null) pickPlanet(i); });
+$('#orrery').addEventListener('mousemove', e => { const r = e.target.getBoundingClientRect(); e.target.style.cursor = main.hit(e.clientX - r.left, e.clientY - r.top) !== null ? 'pointer' : 'crosshair'; });
+function segs(id, fn) { $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $$(id + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b.dataset.v); }); }
+segs('#speed', v => sim.speed = +v);
+segs('#scale', v => {
+  scaleMode = main.mode = v;
+  $('#scalenote').textContent = { compressed: 'Distances on a square-root scale so all eight planets fit.', inner: 'True scale, inner planets only: 1 AU is the Earth–Sun distance.', outer: 'True scale to Neptune: the inner planets crowd around the Sun.' }[v];
+});
+const setPlay = p => { sim.playing = p; $('#play').textContent = p ? 'Pause' : 'Play'; };
+setPlay(sim.playing);
+$('#play').addEventListener('click', () => setPlay(!sim.playing));
+$('#today').addEventListener('click', () => { sim.jd = jdNow(); refreshInfo(true); });
+$('#back').addEventListener('click', e => { sim.dir *= -1; e.target.textContent = sim.dir < 0 ? 'Forward' : 'Reverse'; });
+
+let infoJd = 0, infoAt = 0, chartJd = 0;
+function refreshInfo(force) {
+  const p = PL[psel], jd = sim.jd;
+  const pos = engine.positions3(jd), q3 = 3 * psel, r = Math.hypot(pos[q3], pos[q3 + 1], pos[q3 + 2]);
+  const dE = psel === EARTH ? null : Math.hypot(pos[q3] - pos[6], pos[q3 + 1] - pos[7], pos[q3 + 2] - pos[8]);
+  const yrs = p.T < 2 ? `${(p.T * 365.25).toFixed(0)} d` : `${p.T.toFixed(1)} yr`;
+  $('#info').innerHTML = `<h2 style="color:${p.c}">${p.n}</h2><div class="facts" style="margin-top:10px">
+    <div class="fact"><span>From the Sun</span><b>${r.toFixed(3)} AU</b></div>
+    <div class="fact"><span>${dE === null ? 'Light from the Sun' : 'From Earth'}</span><b>${dE === null ? (r * 499.005 / 60).toFixed(1) + ' min' : dE.toFixed(3) + ' AU'}</b></div>
+    <div class="fact"><span>${dE === null ? 'In km' : 'Light travel time'}</span><b>${dE === null ? (r * 149.598).toFixed(1) + 'M' : (dE * 499.005 / 60).toFixed(1) + ' min'}</b></div>
+    <div class="fact"><span>One orbit</span><b>${yrs}</b></div></div>
+    <p class="approach" id="approach"></p>`;
+  if (force || Math.abs(jd - chartJd) > 20) {
+    chartJd = jd;
+    const ca = engine.closest_approach(psel, jd, 800);
+    $('#approach').innerHTML = psel === EARTH ? `Next perihelion (closest to the Sun): <b>${fmtDate(ca[0])}</b>, ${ca[1].toFixed(4)} AU.` : `Next closest to Earth: <b>${fmtDate(ca[0])}</b>, ${ca[1].toFixed(3)} AU (${(ca[1] * 149.598).toFixed(0)} million km).`;
+    infoApproach = $('#approach').innerHTML;
+    $('#charttitle').textContent = psel === EARTH ? 'Earth–Sun distance, next 26 months' : `${p.n}–Earth distance, next 26 months`;
+    const s = engine.distance_series(psel, jd, 800, 3), pts = []; for (let k = 0; k < s.length; k += 2) pts.push([s[k], s[k + 1]]);
+    let lo = Math.min(...pts.map(v => v[1])), hi = Math.max(...pts.map(v => v[1])); const pad = (hi - lo) * 0.15 || 0.01; lo = Math.max(0, lo - pad); hi += pad;
+    const nt = niceTicks(lo, hi, 4), dec = Math.max(0, -Math.floor(Math.log10(nt.step)));
+    const xt = []; { const d0 = jdDate(jd); for (let m = 1; m <= 27; m++) { const d = new Date(d0.getFullYear(), d0.getMonth() + m, 1); if (d.getMonth() % 6 === 0) xt.push({ v: d.getTime() / 864e5 + 2440587.5, l: d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) }); } }
+    const min = pts.reduce((a, b) => b[1] < a[1] ? b : a);
+    const cv = $('#distchart');
+    chart(cv, () => plot(cv, { xd: [jd, jd + 800], yd: [lo, hi], padL: 50, xt, yt: nt.ticks.map(v => ({ v, l: v.toFixed(dec) })), series: [{ type: 'line', pts, color: p.c, w: 2 }], marks: [{ x: min[0], y: min[1], color: ACC, l: 'closest' }], yl: 'AU' }));
+  } else $('#approach').innerHTML = infoApproach;
+}
+let infoApproach = '';
+
+/* ---------- live ISS ---------- */
+const API = 'https://api.wheretheiss.at/v1/satellites/25544';
+const iss = { mode: null, hist: [], fails: 0, started: false, at: 0 };
+async function getJSON(url) {
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 6000);
+  try { const r = await fetch(url, { signal: ctrl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+const toPt = d => ({ t: d.timestamp * 1000, lat: d.latitude, lon: d.longitude, alt: d.altitude, v: d.velocity });
+function simISS(ms) {
+  const P = 92.68 * 60, inc = rad(51.64), t = ms / 1000, u = 2 * Math.PI * (t % P) / P;
+  const lat = Math.asin(Math.sin(inc) * Math.sin(u)) * 180 / Math.PI;
+  let lon = Math.atan2(Math.cos(inc) * Math.sin(u), Math.cos(u)) * 180 / Math.PI - (360 / 86164.1) * t + 40;
+  lon = ((lon + 180) % 360 + 360) % 360 - 180;
+  return { t: ms, lat, lon, alt: 420, v: 2 * Math.PI * 6791 / P * 3600 };
+}
+function trim() { const cut = Date.now() - 90 * 60e3; iss.hist = iss.hist.filter(p => p.t >= cut).sort((a, b) => a.t - b.t); }
+async function startISS() {
+  if (iss.started) return; iss.started = true;
+  try {
+    const cur = toPt(await getJSON(API));
+    iss.mode = 'live'; iss.hist.push(cur);
+    try { const ts = Array.from({ length: 10 }, (_, k) => Math.floor(Date.now() / 1000) - (10 - k) * 540); (await getJSON(`${API}/positions?timestamps=${ts.join(',')}&units=kilometers`)).forEach(d => iss.hist.push(toPt(d))); } catch (e) {}
+    setInterval(async () => {
+      try { iss.hist.push(toPt(await getJSON(API))); iss.fails = 0; } catch (e) { iss.fails++; }
+      updateISS();
+    }, 5000);
+  } catch (e) {
+    iss.mode = 'sim';
+    for (let ms = Date.now() - 90 * 60e3; ms <= Date.now(); ms += 30e3) iss.hist.push(simISS(ms));
+    iss.simTimer = setInterval(() => { iss.hist.push(simISS(Date.now())); updateISS(); }, 2000);
+    iss.retry = setInterval(async () => {
+      try { const cur = toPt(await getJSON(API)); clearInterval(iss.simTimer); clearInterval(iss.retry); iss.hist = [cur]; iss.started = false; startISS(); } catch (e) {}
+    }, 60000);
+  }
+  updateISS();
+}
+function updateISS() {
+  trim(); const cur = iss.hist[iss.hist.length - 1]; if (!cur) return;
+  const live = iss.mode === 'live';
+  $('#pill').className = 'pill ' + (live ? 'live' : 'sim');
+  $('#pilltext').textContent = live ? (iss.fails >= 3 ? 'Live · connection lost, retrying' : 'Live · wheretheiss.at') : 'Simulated orbit';
+  $('#simnote').hidden = live;
+  $('#s-lat').textContent = `${Math.abs(cur.lat).toFixed(2)}° ${cur.lat >= 0 ? 'N' : 'S'}`;
+  $('#s-lon').textContent = `${Math.abs(cur.lon).toFixed(2)}° ${cur.lon >= 0 ? 'E' : 'W'}`;
+  $('#s-alt').textContent = `${cur.alt.toFixed(0)} km`;
+  $('#s-v').textContent = `${Math.round(cur.v).toLocaleString('en-IN')} km/h`;
+  $('#updated').textContent = `Last update ${new Date(cur.t).toLocaleTimeString('en-GB')}.`;
+  chart($('#map'), drawMap);
+  chart($('#latchart'), drawLat);
+}
+function drawMap() {
+  const cv = $('#map'), w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+  const d = devicePixelRatio || 1; cv.width = w * d; cv.height = h * d;
+  const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0);
+  const X = lon => (lon + 180) / 360 * w, Y = lat => (90 - lat) / 180 * h;
+  c.fillStyle = '#071019'; c.fillRect(0, 0, w, h);
+  c.font = '11px "IBM Plex Sans", sans-serif'; c.fillStyle = MUTE;
+  for (let lon = -150; lon <= 150; lon += 30) { c.strokeStyle = lon === 0 ? 'rgba(124,200,255,.3)' : 'rgba(124,200,255,.1)'; c.beginPath(); c.moveTo(X(lon), 0); c.lineTo(X(lon), h); c.stroke(); }
+  for (let lat = -60; lat <= 60; lat += 30) { c.strokeStyle = lat === 0 ? 'rgba(124,200,255,.35)' : 'rgba(124,200,255,.1)'; c.beginPath(); c.moveTo(0, Y(lat)); c.lineTo(w, Y(lat)); c.stroke(); c.fillText(`${Math.abs(lat)}°${lat > 0 ? 'N' : lat < 0 ? 'S' : ''}`, 4, Y(lat) - 3); }
+  c.setLineDash([3, 4]); c.strokeStyle = 'rgba(255,106,61,.35)';
+  for (const lat of [51.6, -51.6]) { c.beginPath(); c.moveTo(0, Y(lat)); c.lineTo(w, Y(lat)); c.stroke(); }
+  c.setLineDash([]);
+  const line = (pts, style, lw) => { c.strokeStyle = style; c.lineWidth = lw; c.beginPath(); pts.forEach((p, k) => { if (k && Math.abs(p[0] - pts[k - 1][0]) > 180) c.moveTo(X(p[0]), Y(p[1])); else k ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])); }); c.stroke(); };
+  line(iss.hist.map(p => [p.lon, p.lat]), 'rgba(255,106,61,.85)', 2);
+  const cur = iss.hist[iss.hist.length - 1];
+  const rho = Math.acos(6371 / (6371 + cur.alt)), la = rad(cur.lat), ring = [];
+  for (let k = 0; k <= 72; k++) {
+    const th = 2 * Math.PI * k / 72, lat2 = Math.asin(Math.sin(la) * Math.cos(rho) + Math.cos(la) * Math.sin(rho) * Math.cos(th));
+    const lon2 = rad(cur.lon) + Math.atan2(Math.sin(th) * Math.sin(rho) * Math.cos(la), Math.cos(rho) - Math.sin(la) * Math.sin(lat2));
+    ring.push([((lon2 * 180 / Math.PI + 540) % 360) - 180, lat2 * 180 / Math.PI]);
+  }
+  line(ring, 'rgba(124,200,255,.6)', 1.25);
+  c.fillStyle = ACC; c.beginPath(); c.arc(X(cur.lon), Y(cur.lat), 6, 0, 7); c.fill();
+  c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.arc(X(cur.lon), Y(cur.lat), 10, 0, 7); c.stroke();
+}
+function drawLat() {
+  const cv = $('#latchart'), now = Date.now(), t0 = now - 90 * 60e3;
+  const xt = []; for (let m = Math.ceil(t0 / 9e5) * 9e5; m <= now; m += 9e5) xt.push({ v: m, l: new Date(m).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
+  const cur = iss.hist[iss.hist.length - 1];
+  plot(cv, { xd: [t0, now], yd: [-62, 62], padL: 40, xt: xt.filter((_, k) => k % 2 === 0), yt: [-60, -30, 0, 30, 60].map(v => ({ v, l: v + '°' })),
+    refs: [{ y: 51.6, l: '+51.6°' }, { y: -51.6, l: '−51.6°' }], series: [{ type: 'line', pts: iss.hist.map(p => [p.t, p.lat]), color: ICE, w: 2 }],
+    marks: [{ x: cur.t, y: cur.lat, color: ACC }] });
+}
+$('#copycode').addEventListener('click', () => navigator.clipboard.writeText($('#code').textContent).then(() => toast('Code copied.'), () => toast('Copy was blocked here.')));
+
+/* ---------- views & animation loop ---------- */
+let view = 'notes';
+function route() {
+  const h = location.hash.slice(1);
+  view = ['notes', 'orbits', 'live'].includes(h) ? h : 'notes';
+  ['notes', 'orbits', 'live'].forEach(v => $('#v-' + v).hidden = v !== view);
+  $$('nav.tabs a').forEach(a => a.dataset.view === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  if (view === 'orbits') refreshInfo(true);
+  if (view === 'live') { startISS(); if (iss.hist.length) updateISS(); }
+}
+addEventListener('hashchange', route);
+let last = performance.now(), miniAt = -1e9;
+function loop(t) {
+  const dt = Math.min(0.1, (t - last) / 1000); last = t;
+  if (view === 'orbits') {
+    if (sim.playing) sim.jd += sim.dir * sim.speed * dt;
+    main.draw(sim.jd, psel);
+    $('#date').textContent = fmtDate(sim.jd);
+    const out = sim.jd < VALID[0] || sim.jd > VALID[1];
+    $('#clocksub').textContent = out ? 'Outside 1800–2050: positions are less accurate here' : Math.abs(sim.jd - jdNow()) < 0.5 ? 'Today' : `Simulated date · ${sim.playing ? (sim.dir < 0 ? 'running backwards' : 'running') : 'paused'}`;
+    $('#clocksub').style.color = out ? 'var(--accent)' : '';
+    if (t - infoAt > 400) { infoAt = t; refreshInfo(false); }
+  }
+  if (view === 'notes' && t - miniAt > 1000) { miniAt = t; for (const m of minis) m.draw(jdNow(), EARTH); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- start ---------- */
+{
+  const draft = store.get('astronotes.draft', null);
+  renderSide();
+  if (draft && notes.some(n => n.id === draft.id)) { sel = draft.id; editing = { draft: { title: draft.title, body: draft.body } }; renderSide(); renderPane(); toast('Restored your unsaved edit.'); }
+  else renderPane();
+  route();
+  initGoogle();
+  setEngineBadge();
+  requestAnimationFrame(loop);
+  // KaTeX 0.19.1 from jsDelivr (a byte-for-byte mirror of npm), pinned with Subresource Integrity hashes
+  const KX = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/';
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = KX + 'katex.min.css'; css.integrity = 'sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG'; css.crossOrigin = 'anonymous'; document.head.appendChild(css);
+  loadScript(KX + 'katex.min.js', 'sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE').then(() => { if (!editing) renderPane(); else { $('#preview').innerHTML = md($('#body').value); mountEmbeds($('#preview')); } }).catch(() => {});
+}

@@ -1,7 +1,7 @@
 {
   "name": "astronotes",
   "private": true,
-  "version": "2.0.0-m2",
+  "version": "2.0.0-m3",
   "type": "module",
   "description": "Personal astronomy notebook: linked Markdown notes, orbit model, live space data.",
   "license": "MIT",
@@ -23,6 +23,13 @@
     "node": ">=22.12.0"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/markdown": "^1.8.3",
     "dockview": "^8.11.1",
     "dockview-core": "^8.11.1"
   }

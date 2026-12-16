@@ -106,15 +106,27 @@ async def routes(page, iss='block', drive=None):
         return await route.abort()
     await page.route('**/*', handle)
 
-async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None):
+async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None, block=()):
     ctx = await browser.new_context(viewport={'width': w, 'height': h})
     page = await ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     if init: await page.add_init_script(init)
     await routes(page, iss, drive)
+    for part in block:   # simulate files that fail to download
+        await page.route(lambda url, part=part: part in url, lambda route: route.abort())
     await page.goto(PAGE); await page.wait_for_timeout(800)
     return ctx, page, errors
+
+async def axe_serious(page):
+    await page.add_script_tag(content=AXE)
+    v = await page.evaluate("axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes[0].target.join(' ') })))")
+    return [x for x in v if x['impact'] in ('serious', 'critical')]
+
+async def fill_body(page, text):
+    """Replace the note text in the editor, once the live-preview (CodeMirror) editor has loaded."""
+    await page.wait_for_selector('.cm-editor #body', timeout=8000)
+    await page.fill('#body', text)
 
 async def note_body(page, title):
     return await page.evaluate(f"JSON.parse(localStorage.getItem('astronotes.v1')).notes.find(n => n.title === {json.dumps(title)})?.body")
@@ -127,7 +139,7 @@ async def main():
         ctx, page, errors = await fresh(b)
         record('Functional', 'App loads with sample notes, no script errors', len(errors) == 0 and await page.locator('#list li').count() == 6, f'{len(errors)} errors')
         await page.click('#new'); await page.fill('#title', 'QA note')
-        await page.fill('#body', 'Links to [[Planets]] and [[Nowhere]]. #qa\n\n$$E = mc^2$$\n\n- [ ] first task')
+        await fill_body(page, 'Links to [[Planets]] and [[Nowhere]]. #qa\n\n$$E = mc^2$$\n\n- [ ] first task')
         await page.wait_for_timeout(300); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
         html = await page.inner_html('#pane')
         record('Functional', 'Create + save note (Ctrl+S)', 'QA note' in html and await note_body(page, 'QA note') is not None)
@@ -157,9 +169,10 @@ async def main():
         record('Functional', 'Clicking an orange link opens a new note with that title', await page.input_value('#title') == 'Nowhere')
         await page.keyboard.press('Escape')
         # draft restore
-        await page.click('#list button:has(b:text-is("ISS"))'); await page.click('[data-act=edit]'); await page.fill('#body', 'unsaved words')
+        await page.click('#list button:has(b:text-is("ISS"))'); await page.click('[data-act=edit]'); await fill_body(page, 'unsaved words')
         await page.wait_for_timeout(300); await page.reload(); await page.wait_for_timeout(800)
-        record('Functional', 'Unsaved edit survives a reload', await page.locator('#body').count() == 1 and 'unsaved words' in await page.input_value('#body'))
+        await page.wait_for_selector('.cm-editor #body', timeout=8000)
+        record('Functional', 'Unsaved edit survives a reload', await page.locator('#body').count() == 1 and 'unsaved words' in await page.inner_text('#body'))
         await page.keyboard.press('Escape')
         # backup round trip
         exported = await page.evaluate("localStorage.getItem('astronotes.v1')")
@@ -175,6 +188,7 @@ async def main():
         await page.set_input_files('#imp', str(md)); await page.wait_for_timeout(300)
         record('Functional', 'Import an Obsidian .md file', await note_body(page, 'Obsidian note') is not None)
         await page.click('#list button:has(b:text-is("ISS"))'); await page.click('[data-act=edit]')
+        await page.wait_for_selector('.cm-editor #body', timeout=8000)
         await page.type('#body', ' quick'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(400)
         await page.reload(); await page.wait_for_timeout(700)
         record('Functional', 'Typing then saving instantly leaves no error and no stale draft', await page.locator('#body').count() == 0 and not errors, '; '.join(errors)[:120])
@@ -188,7 +202,7 @@ async def main():
                     '$\\href{javascript:window.__xss=4}{x}$', '<script>window.__xss=5</script>', '"><iframe src=javascript:window.__xss=6>',
                     '[a](#" onmouseover="window.__xss=7)', '`</code><img src=x onerror=window.__xss=8>`', '| <img src=x onerror=window.__xss=9> | x |\n|---|---|\n| a | b |']
         await page.click('#new'); await page.fill('#title', '<img src=x onerror="window.__xss=10">')
-        await page.fill('#body', '\n\n'.join(payloads)); await page.wait_for_timeout(300); await page.keyboard.press('Control+s'); await page.wait_for_timeout(600)
+        await fill_body(page, '\n\n'.join(payloads)); await page.wait_for_timeout(300); await page.keyboard.press('Control+s'); await page.wait_for_timeout(600)
         await page.hover('#pane .md'); await page.wait_for_timeout(200)
         x = await page.evaluate("window.__xss"); bad = await page.evaluate("document.querySelectorAll('#pane img, #pane iframe, #pane script, #pane a[href^=\"javascript\"], #pane [onerror], #pane [onload], #pane [onmouseover]').length")
         record('Security', 'XSS: 10 payloads in title and body do not execute or inject elements', x == 0 and bad == 0, f'flag={x}, injected={bad}')
@@ -249,12 +263,12 @@ async def main():
             except Exception: return False
         async def edit(pg, title, body):
             await pg.click(f'#list button:has(b:text-is("{title}"))'); await pg.click('[data-act=edit]')
-            await pg.fill('#body', body); await pg.keyboard.press('Control+s'); await pg.wait_for_timeout(200)
+            await fill_body(pg, body); await pg.keyboard.press('Control+s'); await pg.wait_for_timeout(200)
         async def titles(pg): return await pg.evaluate("JSON.parse(localStorage.getItem('astronotes.v1')).notes.map(n => n.title)")
         ca, A, errA = await fresh(b, init=CONF, drive=drive)
         cb, B, errB = await fresh(b, init=CONF, drive=drive)
         record('Sync', 'With a Client ID, a "Sign in with Google" button appears', await A.is_visible('[data-sync=signin]'))
-        await A.click('#new'); await A.fill('#title', 'Laptop note'); await A.fill('#body', 'written on the laptop'); await A.keyboard.press('Control+s')
+        await A.click('#new'); await A.fill('#title', 'Laptop note'); await fill_body(A, 'written on the laptop'); await A.keyboard.press('Control+s')
         await A.click('[data-sync=signin]')
         ok = await wait_status(A, 'Synced')
         remote = drive.content() or {'notes': []}
@@ -348,6 +362,10 @@ async def main():
                'orbits' in json.dumps(await page.evaluate(GROUPS)) and await page.evaluate("document.querySelector('nav.tabs a[aria-current]')?.dataset.view") == 'orbits')
         await page.click('#resetlayout'); await page.wait_for_timeout(500)
         record('Layout', 'Reset layout restores the default arrangement', await page.evaluate(GROUPS) == DEFAULT)
+        hidden = not await page.evaluate("document.querySelector('#pill')?.isConnected ?? false")
+        await page.wait_for_timeout(5600)   # the ISS feed (started while Live data was visible) updates every 5 s
+        await page.click('.dv-tab[data-tab-panel-id=live]'); await page.wait_for_timeout(300)
+        record('Layout', 'A pane hidden behind another tab keeps updating without errors', hidden and not errors and 'Simulated' in await page.inner_text('#pilltext'), '; '.join(errors)[:160])
         bad = ['{"grid":{"root":{"type":"leaf","data":{"views":["evil"]}}},"panels":{"evil":{"id":"evil"}}}', 'not json', '"<img src=x onerror=window.__xss=1>"',
                json.dumps({'grid': {'root': {'type': 'leaf', 'data': {'views': ['note', 'note']}}}, 'panels': {'note': {'id': 'note'}}})]
         survived = True
@@ -364,6 +382,83 @@ async def main():
                await page.locator('.dv-groupview').count() == 0 and not any('/assets/dock-' in u for u in reqs) and await page.is_visible('#v-notes'))
         await ctx.close()
 
+        # ---------- note editor (v2 milestone 3) ----------
+        DRAFT = "JSON.parse(localStorage.getItem('astronotes.draft') || 'null')?.body || ''"
+        ctx, page, errors = await fresh(b)
+        await page.click('#new'); await page.fill('#title', 'Editor check')
+        await fill_body(page, '# Heading\n\nSome **bold** and [[Planets]] #orbits\n\n- [ ] task\n\n[site](https://example.com)')
+        styled = await page.locator('.cm-lp-h1').count() == 1 and await page.locator('.cm-lp-wl:not(.cm-lp-missing)').count() == 1 and await page.locator('.cm-lp-tag').count() == 1
+        record('Editor', 'Edit opens the live-preview editor: headings, links and tags are styled as you type', styled)
+        await page.click('#title'); await page.wait_for_timeout(200)
+        idle = await page.inner_text('#body')
+        clean = all(m not in idle for m in ('**', '[[', '](', '# Heading')) and all(w in idle for w in ('Heading', 'bold', 'Planets', 'site'))
+        await page.click('.cm-line:has-text("bold")'); await page.wait_for_timeout(200)
+        line = await page.inner_text('.cm-line:has-text("bold")')
+        record('Editor', 'Markdown marks are hidden, except on the line being edited', clean and '**bold**' in line and '[[Planets]]' in line, f'idle={idle[:50]!r} line={line[:50]!r}')
+        await page.locator('.cm-lp-task').first.click(); await page.wait_for_timeout(300)
+        record('Editor', 'Clicking a task checkbox ticks it in the text', '- [x] task' in await page.evaluate(DRAFT))
+        await page.click('.cm-content'); await page.keyboard.press('Control+End'); await page.keyboard.press('Enter')
+        await page.keyboard.type('see [[Kep'); await page.wait_for_timeout(400)
+        sugg = await page.locator('.cm-tooltip-autocomplete li').all_inner_texts()
+        await page.keyboard.press('Enter'); await page.wait_for_timeout(300)
+        record('Editor', '[[ suggests note titles; Enter completes the link', "Kepler's laws" in sugg and (await page.evaluate(DRAFT)).endswith("see [[Kepler's laws]]"), json.dumps(sugg))
+        await page.keyboard.type(' #orb'); await page.wait_for_timeout(400)
+        tsugg = await page.locator('.cm-tooltip-autocomplete li').all_inner_texts()
+        await page.keyboard.press('Escape'); await page.wait_for_timeout(200)
+        still = await page.locator('.cm-editor').count() == 1 and await page.locator('.cm-tooltip-autocomplete').count() == 0
+        record('Editor', '# suggests tags; Esc closes the list without leaving the editor', 'orbits' in tsugg and still, json.dumps(tsugg))
+        await page.keyboard.press('Enter'); await page.keyboard.press('Control+b'); await page.keyboard.type('strong')
+        await page.keyboard.press('End'); await page.keyboard.type(' '); await page.keyboard.press('Control+i'); await page.keyboard.type('soft')
+        await page.keyboard.press('End'); await page.keyboard.type(' '); await page.keyboard.press('Control+k'); await page.keyboard.type('NASA'); await page.wait_for_timeout(300)
+        d = await page.evaluate(DRAFT)
+        record('Editor', 'Ctrl+B, Ctrl+I and Ctrl+K add bold, italics and a link', d.endswith('**strong** *soft* [NASA](https://)'), repr(d[-45:]))
+        await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter')
+        await page.keyboard.type('- one'); await page.keyboard.press('Enter'); await page.keyboard.type('two a/b'); await page.wait_for_timeout(300)
+        d = await page.evaluate(DRAFT)
+        record('Editor', 'Enter continues a list; typing / in the editor types a slash', d.endswith('- one\n- two a/b') and await page.evaluate('document.activeElement.id') == 'body', repr(d[-30:]))
+        serious = await axe_serious(page)
+        record('Accessibility', 'axe WCAG 2.2 AA, editor, desktop', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await page.click('[data-act=preview]'); await page.wait_for_timeout(500)
+        prev = await page.is_visible('#preview') and await page.locator('#preview a.wl').count() >= 2
+        await page.reload(); await page.wait_for_selector('.cm-editor #body', timeout=8000); await page.wait_for_timeout(300)
+        record('Editor', 'Preview shows the rendered note beside the editor, and the choice is remembered', prev and await page.is_visible('#preview'))
+        await page.keyboard.press('Control+s'); await page.wait_for_timeout(400)
+        saved = await note_body(page, 'Editor check') or ''
+        record('Editor', 'Ctrl+S saves exactly what was typed', saved.endswith('- one\n- two a/b') and '- [x] task' in saved and "[[Kepler's laws]]" in saved)
+        record('Editor', 'No script errors while editing', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b)
+        await page.click('#new')
+        await fill_body(page, '<img src=x onerror="window.__xss=1"> <script>window.__xss=2</script> [x](javascript:window.__xss=3) [[<b>bad</b>]] #<i>t</i> {{<svg onload=window.__xss=4>}}')
+        await page.click('#title'); await page.wait_for_timeout(400)
+        # CodeMirror's own empty <img class="cm-widgetBuffer"> cursor spacers are expected; anything else
+        # with a source, a link, an event handler or a tag from the text would be an injection.
+        injected = await page.evaluate("""[...document.querySelectorAll('.cm-content *')].filter(e =>
+            !(e.tagName === 'IMG' && e.classList.contains('cm-widgetBuffer') && !e.hasAttribute('src')) &&
+            (/^(IMG|SCRIPT|SVG|IFRAME|OBJECT|EMBED|A|B|I)$/i.test(e.tagName) || e.hasAttribute('src') || e.hasAttribute('href') ||
+             [...e.attributes].some(a => a.name.startsWith('on')))).length""")
+        record('Security', 'XSS: hostile text in the editor stays text (nothing runs, no elements injected)', injected == 0 and not await page.evaluate('window.__xss'), f'injected={injected}')
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b, block=['/assets/editor-'])
+        await page.click('#new'); await page.fill('#title', 'Offline edit'); await page.wait_for_timeout(1200)
+        plain = await page.evaluate("document.querySelector('#body')?.tagName") == 'TEXTAREA'
+        await page.fill('#body', 'still **works**'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        record('Resilience', 'Editor code fails to download: the plain text box still edits and saves', plain and await note_body(page, 'Offline edit') == 'still **works**' and not errors, '; '.join(errors)[:120])
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b, 390, 844)
+        fetched = "performance.getEntriesByType('resource').some(e => e.name.includes('/assets/editor-'))"
+        before = await page.evaluate(fetched)
+        await page.click('#pane [data-act=edit]'); await page.wait_for_selector('.cm-editor #body', timeout=8000)
+        record('Editor', 'Phones fetch the editor only when a note is edited, and it works there', not before and await page.evaluate(fetched))
+        serious = await axe_serious(page)
+        record('Accessibility', 'axe WCAG 2.2 AA, editor, phone', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        record('Responsive', 'No sideways scrolling, editor, phone', over <= 0, f'{over}px overflow')
+        await ctx.close()
+
         ctx, page, errors = await fresh(b)
         await page.keyboard.press('/')
         record('Accessibility', 'Keyboard: / focuses search', await page.evaluate("document.activeElement.id") == 'q')
@@ -378,6 +473,8 @@ async def main():
         size, extra = gz(first), gz(panes)
         record('Performance', 'First load (HTML + app JS + CSS), gzipped, under 60 KB', size < 60_000 and len(first) == 5, f'{size/1024:.0f} KB in {len(first)} files')
         record('Performance', 'Pane layout code (wide screens only), gzipped, under 120 KB', 0 < extra < 120_000, f'{extra/1024:.0f} KB in {len(panes)} files')
+        ed = gz([f for f in SHIPPED if f.name.startswith('editor-')])
+        record('Performance', 'Editor code (fetched for editing), gzipped, under 130 KB', 0 < ed < 130_000, f'{ed/1024:.0f} KB')
         await ctx.close(); await b.close()
     out = ROOT / 'qa' / 'results.json'; out.write_text(json.dumps(results, indent=1))
     print(f"\n{sum(r['result'] == 'pass' for r in results)}/{len(results)} passed")

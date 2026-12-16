@@ -63,7 +63,7 @@ qa-assets:
 	@test -f $(QA_DIR)/axe/package/axe.min.js || (cd $(QA_DIR) && npm pack -q axe-core@4.14.1 && mkdir -p axe && tar xzf axe-core-4.14.1.tgz -C axe)
 	@test -f $(QA_DIR)/k19/package/dist/katex.min.js || (cd $(QA_DIR) && npm pack -q katex@0.19.1 && mkdir -p k19 && tar xzf katex-0.19.1.tgz -C k19)
 
-qa: qa-assets build ## Run the 67-check browser QA suite against dist/
+qa: qa-assets build ## Run the 85-check browser QA suite against dist/
 	$(PY) qa/qa_suite.py $(QA_DIR)/k19/package/dist $(QA_DIR)/axe/package/axe.min.js
 
 check: typecheck licenses test qa ## Everything CI runs before a deploy

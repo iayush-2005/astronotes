@@ -6,7 +6,19 @@ import { INK, MUTE, ACC, ICE, niceTicks, plot } from './lib/chart';
 import { createMarkdown, stripCode, tagsOf, linksOf } from './lib/markdown';
 
 /* ---------- helpers ---------- */
-const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+// In the pane layout, a pane hidden behind another tab is taken out of the page, yet the app keeps
+// updating it (the ISS feed every 5 s, the note list after a sync...). So look in the app's own
+// sections too: updating one while it is hidden is harmless, and it shows the latest when brought back.
+const detachedRoots = [];
+const $ = s => document.querySelector(s) || findDetached(s), $$ = s => [...document.querySelectorAll(s)];
+function findDetached(s) {
+  for (const r of detachedRoots) {
+    if (r.isConnected) continue;
+    if (r.matches(s)) return r;
+    const hit = r.querySelector(s); if (hit) return hit;
+  }
+  return null;
+}
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let toastTimer;
 function toast(msg, action, fn) {
@@ -234,6 +246,16 @@ const ui = store.get('astronotes.ui', {});
 let sel = ui.sel && notes.some(n => n.id === ui.sel) ? ui.sel : (notes[0] || {}).id;
 let editing = null, q = '', tagF = null, lastDeleted = null, minis = [], previewTimer = 0;
 
+/* The note editor. Editing starts in a plain text box (#body), which always works; the CodeMirror
+   editor with live preview (src/editor) replaces it as soon as its code has loaded. If that code
+   can't be fetched (offline, blocked), the text box simply stays. */
+let bodyEd = null;                                        // the CodeMirror editor, while one is open
+let editorMod = null;
+const loadEditor = () => editorMod ??= import('./editor/index').catch(err => { editorMod = null; throw err; });
+const bodyText = () => bodyEd ? bodyEd.getValue() : ($('#body') ? $('#body').value : '');
+const allTags = () => [...new Set(notes.flatMap(n => tagsOf(n.body)))].sort();
+let showPreview = store.get('astronotes.preview', false);  // side-by-side rendered preview, off by default
+
 function visible() {
   const ql = q.toLowerCase();
   return notes.filter(n => (!ql || (n.title + '\n' + n.body).toLowerCase().includes(ql)) && (!tagF || tagsOf(n.body).includes(tagF)))
@@ -255,6 +277,7 @@ function select(id) {
 }
 function renderPane() {
   minis = [];
+  if (bodyEd) { bodyEd.destroy(); bodyEd = null; }
   const n = notes.find(x => x.id === sel), pane = $('#pane');
   if (editing) return renderEditor(pane);
   if (!n) { pane.innerHTML = `<div class="empty"><h2 style="color:var(--ink)">No note selected</h2><p>Pick a note on the left or start a new one.</p><button class="btn primary" data-act="new">New note</button></div>`; return; }
@@ -284,30 +307,55 @@ function renderEditor(pane) {
   const n = notes.find(x => x.id === sel);
   const draft = editing.draft || { title: n.title, body: n.body };
   pane.innerHTML = `<div class="note" style="max-width:none">
-    <div class="note-head"><input class="title-in" id="title" value="${esc(draft.title)}" aria-label="Title" style="flex:1 1 300px"><button class="btn primary" data-act="save">Save</button><button class="btn" data-act="cancel">Cancel</button></div>
-    <p class="hint" style="margin-top:8px">Ctrl+S saves, Esc cancels · [[Link]] · #tag · $math$ · {{orbit}} · {{chart:kepler}}</p>
-    <div class="editor"><textarea id="body" spellcheck="true" aria-label="Note text in Markdown">${esc(draft.body)}</textarea><div class="preview md" id="preview" aria-label="Preview"></div></div>
+    <div class="note-head"><input class="title-in" id="title" value="${esc(draft.title)}" aria-label="Title" style="flex:1 1 300px"><button class="btn primary" data-act="save">Save</button><button class="btn" data-act="cancel">Cancel</button><button class="btn" data-act="preview" aria-pressed="${showPreview}" title="Show the rendered note beside the editor">Preview</button></div>
+    <p class="hint" style="margin-top:8px">Ctrl+S saves · Esc cancels · Ctrl+B bold · Ctrl+I italic · Ctrl+K link · type [[ to link a note, # for a tag · $math$ · {{orbit}} · {{chart:kepler}}</p>
+    <div class="editor${showPreview ? ' with-preview' : ''}"><div class="bodyhost"><textarea id="body" spellcheck="true" aria-label="Note text in Markdown">${esc(draft.body)}</textarea></div><div class="preview md" id="preview" aria-label="Preview"${showPreview ? '' : ' hidden'}></div></div>
   </div>`;
+  const remember = () => { editing.draft = { title: $('#title').value, body: bodyText() }; store.set('astronotes.draft', { id: sel, ...editing.draft }); };
   const upd = () => {
-    if (!editing || !$('#body')) return;            // editor already closed (saved or cancelled)
-    editing.draft = { title: $('#title').value, body: $('#body').value };
-    store.set('astronotes.draft', { id: sel, ...editing.draft });
-    minis = [];
-    $('#preview').innerHTML = md(editing.draft.body);
-    mountEmbeds($('#preview'));
+    if (!editing || !$('#title')) return;            // editor already closed (saved or cancelled)
+    remember();
+    if (showPreview) renderPreview();
   };
+  const changed = () => { clearTimeout(previewTimer); previewTimer = setTimeout(upd, 150); };
   clearTimeout(previewTimer);
-  $('#body').addEventListener('input', () => { clearTimeout(previewTimer); previewTimer = setTimeout(upd, 150); });
-  $('#title').addEventListener('input', () => { editing.draft = { title: $('#title').value, body: $('#body').value }; store.set('astronotes.draft', { id: sel, ...editing.draft }); });
-  $('#preview').innerHTML = md(draft.body); mountEmbeds($('#preview'));
+  $('#body').addEventListener('input', changed);
+  $('#title').addEventListener('input', remember);
+  $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (bodyEd || $('#body')).focus(); } });
+  if (showPreview) renderPreview(draft.body);
   $('#body').focus();
+  // Swap in the CodeMirror editor, keeping whatever was typed and where the cursor was.
+  loadEditor().then(m => {
+    const ta = $('#body'), host = pane.querySelector('.bodyhost');
+    if (!editing || !ta || ta.tagName !== 'TEXTAREA' || !host || !host.isConnected) return;
+    const focused = document.activeElement === ta, doc = ta.value, selection = { anchor: ta.selectionStart, head: ta.selectionEnd };
+    ta.remove();
+    bodyEd = m.createNoteEditor(host, {
+      doc, selection, onChange: changed,
+      noteTitles: () => notes.filter(n => n.id !== sel).map(n => n.title).sort((a, b) => a.localeCompare(b)),
+      tags: allTags,
+      noteExists: t => !!findNote(t),
+    });
+    if (focused) bodyEd.focus();
+  }).catch(() => { /* keep the plain text box */ });
+}
+function renderPreview(body = bodyText()) {
+  const p = $('#preview'); if (!p) return;
+  minis = []; p.innerHTML = md(body); mountEmbeds(p);
+}
+function togglePreview(btn) {
+  showPreview = !showPreview; store.set('astronotes.preview', showPreview);
+  btn.setAttribute('aria-pressed', String(showPreview));
+  $('#pane .editor').classList.toggle('with-preview', showPreview);
+  $('#preview').hidden = !showPreview;
+  if (showPreview) renderPreview();
 }
 function uniqueTitle(t, skipId) { let name = t.trim() || 'Untitled note', k = 2; while (notes.some(n => n.id !== skipId && n.title.toLowerCase() === name.toLowerCase())) name = `${t.trim() || 'Untitled note'} (${k++})`; return name; }
 function saveEdit() {
   if (!editing) return;
   let n = notes.find(x => x.id === sel);
   if (!n) { n = { id: sel, title: '', body: '', updated: 0 }; notes.push(n); }   // deleted on another device while being edited
-  const title = uniqueTitle($('#title').value, n.id), body = $('#body').value, old = n.title;
+  const title = uniqueTitle($('#title').value, n.id), body = bodyText(), old = n.title;
   let relinked = 0;
   if (old.toLowerCase() !== title.toLowerCase()) {
     const re = new RegExp('\\[\\[' + old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\|[^\\]]+)?\\]\\]', 'gi');
@@ -351,7 +399,7 @@ $('#pane').addEventListener('click', e => {
   const a = e.target.closest('a.wl, a.tag, [data-act]'); if (!a) return;
   if (a.matches('a.wl')) { e.preventDefault(); if (editing) return; openTitle(unesc(a.dataset.note)); }
   else if (a.matches('a.tag')) { e.preventDefault(); tagF = a.dataset.tag; renderSide(); }
-  else ({ edit: () => { editing = {}; renderPane(); }, save: saveEdit, cancel: cancelEdit, new: () => newNote(), del: () => delNote(a) })[a.dataset.act]();
+  else ({ edit: () => { editing = {}; renderPane(); }, save: saveEdit, cancel: cancelEdit, new: () => newNote(), del: () => delNote(a), preview: () => togglePreview(a) })[a.dataset.act]();
 });
 $('#pane').addEventListener('change', e => {
   const cb = e.target.closest('input[data-line]'); if (!cb || editing) return;
@@ -361,8 +409,8 @@ $('#pane').addEventListener('change', e => {
 });
 document.addEventListener('keydown', e => {
   if (editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit(); }
-  else if (editing && e.key === 'Escape') cancelEdit();
-  else if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && (dock || shown.has('notes'))) { e.preventDefault(); if (dock) dock.openPane('files'); $('#q').focus(); }
+  else if (editing && e.key === 'Escape' && !e.defaultPrevented) cancelEdit();   // Esc that closed a suggestion list doesn't also cancel
+  else if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable && (dock || shown.has('notes'))) { e.preventDefault(); if (dock) dock.openPane('files'); $('#q').focus(); }
 });
 
 // Another tab saved: reload the notes so this tab never writes back a stale copy.
@@ -717,6 +765,7 @@ export const appLayout = {
   markCurrent: v => markCurrent(v || ''),
   /** Before the panes are built: every section is shown by its pane, not by the address. */
   prepareDock() {
+    detachedRoots.push(...Object.values(paneEls));
     shown.clear();
     VIEWS.forEach(v => $('#v-' + v).hidden = false);
   },
@@ -753,10 +802,13 @@ function loop(t) {
   else renderPane();
   route();
   initGoogle();
+  // Wide screens: fetch the editor code once the page is idle, so Edit opens it instantly.
+  // Phones fetch it the first time a note is edited.
+  if (matchMedia('(min-width: 900px)').matches) { const pre = () => loadEditor().catch(() => {}); window.requestIdleCallback ? requestIdleCallback(pre, { timeout: 4000 }) : setTimeout(pre, 1500); }
   setEngineBadge();
   requestAnimationFrame(loop);
   // KaTeX 0.19.1 from jsDelivr (a byte-for-byte mirror of npm), pinned with Subresource Integrity hashes
   const KX = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/';
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = KX + 'katex.min.css'; css.integrity = 'sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG'; css.crossOrigin = 'anonymous'; document.head.appendChild(css);
-  loadScript(KX + 'katex.min.js', 'sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE').then(() => { if (!editing) renderPane(); else { $('#preview').innerHTML = md($('#body').value); mountEmbeds($('#preview')); } }).catch(() => {});
+  loadScript(KX + 'katex.min.js', 'sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE').then(() => { if (!editing) renderPane(); else if (showPreview) renderPreview(); }).catch(() => {});
 }

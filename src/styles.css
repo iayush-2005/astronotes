@@ -249,3 +249,16 @@ select:hover{border-color:var(--line2)}
 .mentions li{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:4px 10px;margin:6px 0}
 .mentions li small{grid-column:1 / -1;color:var(--mute);font-size:13px;line-height:1.5}
 .notice.tpl{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 18px}
+
+/* ---- v2 milestone 10: auto-sort ---- */
+.list .frow{display:flex;align-items:center;gap:4px}
+.list .frow .fold{flex:1 1 auto;min-width:0;width:auto}
+.list .frow .sortinbox{flex:none;width:auto;min-height:28px;padding:2px 10px;font-size:12px;border:1px solid var(--line);display:inline-flex}
+.list li.inbox > .frow .fname{color:var(--accent-ink)}
+.suggest{border:1px solid var(--line);border-left:2px solid var(--accent);background:var(--panel);padding:12px 14px;margin:0 0 22px;display:flex;flex-direction:column;gap:10px}
+.sugrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sugrow small{flex-basis:100%;color:var(--mute);font-size:13px}
+.suglabel{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--mute);min-width:52px}
+.sugfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:8px}
+.sugfoot label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.sugfoot input{accent-color:var(--accent);width:16px;height:16px}

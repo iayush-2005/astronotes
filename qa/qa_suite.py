@@ -141,6 +141,8 @@ class FakeNasa:
         feed = nasa_neo(start)
         return await route.fulfill(json=worker_neo(feed) if worker else feed, headers=cors)
 
+TEST_CONFIG = "window.ASTRONOTES_CONFIG = window.ASTRONOTES_CONFIG || { googleClientId: '', nasaApi: '' };"
+
 async def routes(page, iss='block', drive=None, nasa=None):
     nasa = nasa or FakeNasa()
     async def handle(route):
@@ -164,6 +166,11 @@ async def routes(page, iss='block', drive=None, nasa=None):
             else:
                 body = dict(ISS_MOCK, timestamp=int(time.time()))
             return await route.fulfill(json=body, headers={'Access-Control-Allow-Origin': '*'})
+        if url == ORIGIN + '/config.js':
+            # The tests run on a blank config, whatever the real public/config.js holds (a Worker address,
+            # a Google Client ID), so they test the code, not this site's settings. Tests that need a
+            # setting give it with init=; the real file is checked on its own under Security.
+            return await route.fulfill(body=TEST_CONFIG, content_type='application/javascript')
         if url.startswith(ORIGIN):
             return await route.continue_()
         return await route.abort()
@@ -290,6 +297,14 @@ async def main():
                 'OpenAI-style key': r'sk-[0-9A-Za-z]{20,}', 'AWS key': r'AKIA[0-9A-Z]{16}', 'Bearer token': r'Bearer [0-9A-Za-z._-]{20,}', 'password literal': r'password\s*[:=]\s*["\']'}
         leaks = [k for k, p in pats.items() if re.search(p, raw)]
         record('Security', 'No API keys or secrets in client code', not leaks, ','.join(leaks))
+        cfg = (DIST / 'config.js').read_text()
+        vals = dict(re.findall(r'''^\s*(googleClientId|nasaApi)\s*:\s*["']([^"']*)["']\s*,?\s*$''', cfg, re.M))
+        api, gid = vals.get('nasaApi'), vals.get('googleClientId')
+        record('Security', 'config.js holds only a Worker address and a Client ID, both safe values',
+               api is not None and gid is not None and 'api_key' not in cfg.lower() and 'key=' not in cfg.lower()
+               and (api == '' or re.fullmatch(r'https://[a-z0-9-]+(\.[a-z0-9-]+)+', api.rstrip('/')) is not None)
+               and (gid == '' or re.fullmatch(r'[0-9A-Za-z-]+\.apps\.googleusercontent\.com', gid) is not None),
+               f"nasaApi={api or '(not set)'}")
         record('Security', 'Third-party scripts pinned to exact versions with integrity hashes', "integrity = 'sha384-" in src.replace('s.integrity', '') or 'sha384-' in src)
         await ctx.close()
 

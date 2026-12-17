@@ -3,6 +3,6 @@
  * nasaApi: the address of your AstroNotes Worker, e.g. 'https://astronotes-api.yourname.workers.dev'
  *          (see the README, "NASA data"). Empty = NASA's shared demo key, limited to 30 requests an hour. */
 window.ASTRONOTES_CONFIG = window.ASTRONOTES_CONFIG || {
-  googleClientId: '',
-  nasaApi: ''
+  googleClientId: "",
+  nasaApi: "https://astronotes-api.jasuto-a-firosofa.workers.dev",
 };

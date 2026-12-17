@@ -648,7 +648,7 @@ function refreshInfo(force) {
   const pos = engine.positions3(jd), q3 = 3 * psel, r = Math.hypot(pos[q3], pos[q3 + 1], pos[q3 + 2]);
   const dE = psel === EARTH ? null : Math.hypot(pos[q3] - pos[6], pos[q3 + 1] - pos[7], pos[q3 + 2] - pos[8]);
   const yrs = p.T < 2 ? `${(p.T * 365.25).toFixed(0)} d` : `${p.T.toFixed(1)} yr`;
-  $('#info').innerHTML = `<h2 style="color:${p.c}">${p.n}</h2><div class="facts" style="margin-top:10px">
+  $('#info').innerHTML = `<h2><span class="pdot" style="background:${p.c}" aria-hidden="true"></span>${p.n}</h2><div class="facts" style="margin-top:10px">
     <div class="fact"><span>From the Sun</span><b>${r.toFixed(3)} AU</b></div>
     <div class="fact"><span>${dE === null ? 'Light from the Sun' : 'From Earth'}</span><b>${dE === null ? (r * 499.005 / 60).toFixed(1) + ' min' : dE.toFixed(3) + ' AU'}</b></div>
     <div class="fact"><span>${dE === null ? 'In km' : 'Light travel time'}</span><b>${dE === null ? (r * 149.598).toFixed(1) + 'M' : (dE * 499.005 / 60).toFixed(1) + ' min'}</b></div>
@@ -833,7 +833,7 @@ function loop(t) {
     $('#date').textContent = fmtDate(sim.jd);
     const out = sim.jd < VALID[0] || sim.jd > VALID[1];
     $('#clocksub').textContent = out ? 'Outside 1800–2050: positions are less accurate here' : Math.abs(sim.jd - jdNow()) < 0.5 ? 'Today' : `Simulated date · ${sim.playing ? (sim.dir < 0 ? 'running backwards' : 'running') : 'paused'}`;
-    $('#clocksub').style.color = out ? 'var(--accent)' : '';
+    $('#clocksub').style.color = out ? 'var(--accent-ink)' : '';
     if (t - infoAt > 400) { infoAt = t; refreshInfo(false); }
   }
   if (shown.has('notes') && t - miniAt > 1000) { miniAt = t; for (const m of minis) m.draw(jdNow(), EARTH); }

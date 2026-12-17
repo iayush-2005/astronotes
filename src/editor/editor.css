@@ -25,8 +25,8 @@
 .cm-lp-link { color: var(--ice); text-decoration: underline; text-underline-offset: 3px; }
 .cm-lp-url { color: var(--ice); }
 .cm-lp-wl { color: var(--ice); border-bottom: 1px dashed; }
-.cm-lp-wl.cm-lp-missing { color: var(--accent); }
-.cm-lp-tag { color: var(--accent); }
+.cm-lp-wl.cm-lp-missing { color: var(--accent-ink); }
+.cm-lp-tag { color: var(--accent-ink); }
 .cm-lp-math { color: var(--ice); font-family: var(--mono); font-size: .92em; }
 .cm-lp-embed { color: var(--ok); font-family: var(--mono); font-size: .9em; background: color-mix(in srgb,var(--ok) 8%,transparent); border-radius:3px; padding: 1px 6px; }
 .cm-lp-hr { border-bottom: 1px solid var(--line); }

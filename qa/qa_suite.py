@@ -81,9 +81,72 @@ class FakeDrive:
             return await route.fulfill(json={'id': fid}, headers=self.CORS)
         return await route.fulfill(status=400, json={}, headers=self.CORS)
 
-async def routes(page, iss='block', drive=None):
+# NASA, faked from qa/fixtures: answers for the day or week asked for, as NASA (api.nasa.gov) or as
+# the AstroNotes Worker (cleaned shapes) would give them.
+FIX = ROOT / 'qa' / 'fixtures'
+WORKER = 'https://astronotes-api.test.workers.dev'
+PNG = bytes.fromhex('89504e470d0a1a0a0000000d4948445200000001000000010806000000'
+                    '1f15c4890000000d4944415478da63f8cfc0f01f0005000201a5f6b1ff0000000049454e44ae426082')
+import datetime as _dt
+def nasa_apod(date=None, kind='image'):
+    a = json.loads((FIX / ('apod-video.json' if kind == 'video' else 'apod.json')).read_text())
+    a['date'] = date or _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+    a['title'] = f"{a['title']} ({a['date']})"
+    return a
+def nasa_neo(start):
+    raw = json.loads((FIX / 'neo-feed.json').read_text())
+    s0 = _dt.date.fromisoformat(start); shift = (s0 - _dt.date(2026, 12, 14)).days
+    days = {}
+    for d, lst in raw['near_earth_objects'].items():
+        nd = (_dt.date.fromisoformat(d) + _dt.timedelta(days=shift)).isoformat()
+        for o in lst:
+            for ca in o.get('close_approach_data', []):
+                if 'close_approach_date' in ca: ca['close_approach_date'] = nd; ca['epoch_date_close_approach'] += shift * 86_400_000
+        days[nd] = lst
+    return {'near_earth_objects': days}
+def worker_apod(a):
+    video = a['media_type'] == 'video'
+    return {'date': a['date'], 'title': a['title'], 'explanation': a['explanation'], 'copyright': a.get('copyright', '').strip(),
+            'mediaType': a['media_type'], 'image': a.get('thumbnail_url') if video else a['url'], 'hd': None if video else a.get('hdurl'),
+            'video': 'https://www.youtube.com/watch?v=abc123XYZ_-' if video else None, 'page': 'https://apod.nasa.gov/apod/ap' + a['date'][2:].replace('-', '') + '.html'}
+def worker_neo(feed):
+    out = []
+    for lst in feed['near_earth_objects'].values():
+        for o in lst:
+            ca = next((c for c in o.get('close_approach_data', []) if c.get('orbiting_body') == 'Earth' and 'miss_distance' in c), None)
+            if not ca: continue
+            km = float(ca['miss_distance']['kilometers'])
+            out.append({'id': o['id'], 'name': o['name'].strip('()'), 'date': ca['close_approach_date'], 'time': ca['epoch_date_close_approach'], 'missKm': km, 'missLd': km / 384400,
+                        'speedKms': float(ca['relative_velocity']['kilometers_per_second']), 'sizeMinM': o['estimated_diameter']['meters']['estimated_diameter_min'],
+                        'sizeMaxM': o['estimated_diameter']['meters']['estimated_diameter_max'], 'hazardous': o['is_potentially_hazardous_asteroid'], 'page': o['nasa_jpl_url']})
+    return sorted(out, key=lambda n: n['missKm'])
+class FakeNasa:
+    """NASA and the Worker in one: records every request; `status` and `video_dates` change its answers."""
+    def __init__(self): self.calls, self.status, self.video_dates, self.hostile = [], 200, set(), False
+    async def handle(self, route):
+        from urllib.parse import urlparse, parse_qs
+        url = route.request.url; self.calls.append(url); q = parse_qs(urlparse(url).query)
+        cors = {'Access-Control-Allow-Origin': '*'}
+        if 'apod.nasa.gov/apod/image' in url or 'img.youtube.com' in url:
+            return await route.fulfill(body=PNG, content_type='image/png')
+        if self.status != 200:
+            return await route.fulfill(status=self.status, json={'error': 'limit reached' if self.status in (429, 503) else 'error'}, headers=cors)
+        worker = url.startswith(WORKER)
+        if '/apod' in url:
+            d = (q.get('date') or [None])[0]
+            a = nasa_apod(d, 'video' if d in self.video_dates else 'image')
+            if self.hostile: a.update(title='<img src=x onerror="window.__xss=51">Hostile', url='javascript:window.__xss=52', hdurl='javascript:x', explanation='<script>window.__xss=53</script>')
+            return await route.fulfill(json=worker_apod(a) if worker and not self.hostile else a, headers=cors)
+        start = (q.get('start') or q.get('start_date'))[0]
+        feed = nasa_neo(start)
+        return await route.fulfill(json=worker_neo(feed) if worker else feed, headers=cors)
+
+async def routes(page, iss='block', drive=None, nasa=None):
+    nasa = nasa or FakeNasa()
     async def handle(route):
         url = route.request.url
+        if url.startswith(('https://api.nasa.gov/', WORKER, 'https://apod.nasa.gov/', 'https://img.youtube.com/')):
+            return await nasa.handle(route)
         if drive and url.startswith('https://accounts.google.com/gsi/client'):
             return await route.fulfill(body=GIS_FAKE, content_type='application/javascript')
         if drive and url.startswith('https://www.googleapis.com/'):
@@ -106,13 +169,13 @@ async def routes(page, iss='block', drive=None):
         return await route.abort()
     await page.route('**/*', handle)
 
-async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None, block=()):
+async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None, block=(), nasa=None):
     ctx = await browser.new_context(viewport={'width': w, 'height': h})
     page = await ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     if init: await page.add_init_script(init)
-    await routes(page, iss, drive)
+    await routes(page, iss, drive, nasa)
     for part in block:   # simulate files that fail to download
         await page.route(lambda url, part=part: part in url, lambda route: route.abort())
     await page.goto(PAGE); await page.wait_for_timeout(800)
@@ -223,7 +286,7 @@ async def main():
         import re
         raw = '\n'.join(p.read_text() for p in SHIPPED)       # everything a visitor downloads
         src = raw.lower()
-        pats = {'NASA/demo key': r'api_key=|DEMO_KEY', 'Google API key': r'AIza[0-9A-Za-z_-]{30,}', 'GitHub token': r'gh[pousr]_[0-9A-Za-z]{30,}',
+        pats = {'NASA key (other than the public DEMO_KEY)': r'''api_key["']?\s*[:=]\s*["']?(?!DEMO_KEY)[A-Za-z0-9]{20,}''', 'Google API key': r'AIza[0-9A-Za-z_-]{30,}', 'GitHub token': r'gh[pousr]_[0-9A-Za-z]{30,}',
                 'OpenAI-style key': r'sk-[0-9A-Za-z]{20,}', 'AWS key': r'AKIA[0-9A-Z]{16}', 'Bearer token': r'Bearer [0-9A-Za-z._-]{20,}', 'password literal': r'password\s*[:=]\s*["\']'}
         leaks = [k for k, p in pats.items() if re.search(p, raw)]
         record('Security', 'No API keys or secrets in client code', not leaks, ','.join(leaks))
@@ -337,7 +400,7 @@ async def main():
         # ---------- accessibility + responsive ----------
         for (w, h, tag) in [(1400, 900, 'desktop'), (390, 844, 'phone')]:
             ctx, page, errors = await fresh(b, w, h)
-            for view in ['notes', 'orbits', 'live', 'graph']:
+            for view in ['notes', 'orbits', 'live', 'graph', 'nasa']:
                 await page.evaluate(f"location.hash = '#{view}'"); await page.wait_for_timeout(900)
                 await page.add_script_tag(content=AXE)
                 v = await page.evaluate("axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes[0].target.join(' ') })))")
@@ -348,18 +411,19 @@ async def main():
             await ctx.close()
         # ---------- pane layout (v2 milestone 2) ----------
         GROUPS = "[...document.querySelectorAll('.dv-groupview')].map(g => [...g.querySelectorAll('.dv-tab')].map(t => t.dataset.tabPanelId))"
-        DEFAULT = [['files'], ['note', 'graph'], ['orbits', 'live']]
-        SPLIT = [['files'], ['note', 'graph'], ['orbits'], ['live']]
+        DEFAULT = [['files'], ['note', 'graph'], ['orbits', 'live', 'sky', 'asteroids']]
+        SPLIT = [['files'], ['note', 'graph'], ['orbits', 'sky', 'asteroids'], ['live']]
         ctx, page, errors = await fresh(b)
         reqs = []; page.on('request', lambda r: reqs.append(r.url))
         g = await page.evaluate(GROUPS)
-        record('Layout', 'Wide screen opens in panes: Files | Note (Graph behind) | Orbits (Live data behind)', g == DEFAULT, json.dumps(g))
+        record('Layout', 'Wide screen opens in panes: Files | Note (Graph behind) | Orbits (Live data, Sky today, Asteroids behind)', g == DEFAULT, json.dumps(g))
         live = page.locator('.dv-tab[data-tab-panel-id=live]'); bb = await page.locator('.pane-host[data-pane=orbits]').bounding_box()
         await live.hover(); await page.mouse.down()
         await page.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.6, steps=8)
         await page.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.92, steps=8)
         await page.mouse.up(); await page.wait_for_timeout(2500)
         g = await page.evaluate(GROUPS)
+        await page.click('.dv-tab[data-tab-panel-id=orbits]'); await page.wait_for_timeout(300)   # bring Orbits forward in its group
         d1 = await page.inner_text('#date'); await page.wait_for_timeout(600); d2 = await page.inner_text('#date')
         record('Layout', 'Dragging a tab splits the pane; the orbit model and ISS tracker run side by side',
                g == SPLIT and d1 != d2 and 'Simulated' in await page.inner_text('#pilltext'), json.dumps(g))
@@ -474,6 +538,97 @@ async def main():
         record('Accessibility', 'axe WCAG 2.2 AA, editor, phone', not serious, json.dumps(serious)[:300] if serious else 'no violations')
         over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
         record('Responsive', 'No sideways scrolling, editor, phone', over <= 0, f'{over}px overflow')
+        await ctx.close()
+
+        # ---------- NASA: Sky today and Asteroids (v2 milestone 7) ----------
+        today = _dt.datetime.now(_dt.timezone.utc).date()
+        monday = (today - _dt.timedelta(days=today.weekday())).isoformat()
+        fake = FakeNasa()
+        ctx, page, errors = await fresh(b, nasa=fake)
+        early = await page.evaluate("performance.getEntriesByType('resource').some(e => e.name.includes('/assets/nasa-'))")
+        await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        img = page.locator('#nasa-sky .nasa-pic img')
+        loaded = await img.evaluate('i => i.complete && i.naturalWidth > 0')
+        record('NASA', 'Sky today shows NASA\'s picture of the day: photo, title, credit and explanation (code loaded only now)',
+               not early and loaded and await img.get_attribute('alt') == f'Geminids over the Himalaya ({today})' and 'Credit: Jane Doe' in await page.inner_text('#nasa-sky .nasa-meta')
+               and 'Geminids peak tonight' in await page.inner_text('#nasa-sky .nasa-text'), await page.inner_text('#nasa-sky .nasa-title'))
+        demo = [c for c in fake.calls if 'api.nasa.gov' in c]
+        record('NASA', 'Without a server set up, NASA is asked directly with its public demo key, and the pane says so',
+               demo and all('api_key=DEMO_KEY' in c for c in demo) and 'shared demo key' in await page.inner_text('#nasa-sky .nasa-src'))
+        nxt = await page.is_disabled('[data-sky=next]')
+        await page.click('[data-sky=prev]'); await page.wait_for_selector(f'#nasa-sky .nasa-title:has-text("{today - _dt.timedelta(days=1)}")')
+        await page.fill('#nasa-sky .nasa-date', '2026-07-04'); await page.dispatch_event('#nasa-sky .nasa-date', 'change'); await page.wait_for_selector('#nasa-sky .nasa-title:has-text("2026-07-04")')
+        await page.click('[data-sky=today]'); await page.wait_for_selector(f'#nasa-sky .nasa-title:has-text("{today}")')
+        record('NASA', 'Previous day, the date picker and Today load those days; Next is off on today', nxt and any('date=2026-07-04' in c for c in fake.calls))
+        fake.video_dates.add('2026-07-05')
+        await page.fill('#nasa-sky .nasa-date', '2026-07-05'); await page.dispatch_event('#nasa-sky .nasa-date', 'change'); await page.wait_for_selector('#nasa-sky .nasa-title:has-text("2026-07-05")')
+        watch = await page.get_attribute('#nasa-sky .acts a:has-text("Watch the video")', 'href')
+        record('NASA', 'A video day shows its thumbnail and a "Watch the video" link (no embedded player)',
+               watch == 'https://www.youtube.com/watch?v=abc123XYZ_-' and await page.locator('#nasa-sky iframe, #nasa-sky video').count() == 0)
+        await page.click('[data-sky=today]'); await page.wait_for_selector(f'#nasa-sky .nasa-title:has-text("{today}")')
+        await page.click('[data-sky=save]'); await page.wait_for_timeout(400)
+        saved_img = await page.locator('#pane .md img[src^="https://apod.nasa.gov/"]').count()
+        record('NASA', 'Save to notes keeps the picture, its text and a link to the source as a new note',
+               (await page.inner_text('#pane h1')).startswith(f'APOD {today}') and saved_img == 1 and await page.locator('#pane a[href^="https://apod.nasa.gov/apod/ap"]').count() == 1)
+        await page.click('.dv-tab[data-tab-panel-id=asteroids]'); await page.wait_for_selector('#nasa-neo .neo-table')
+        rows = await page.locator('#nasa-neo tbody tr').all_inner_texts()
+        lds = [float(r.split('\t')[2].replace(',', '')) for r in rows]
+        stats = await page.inner_text('#nasa-neo .stats')
+        record('NASA', 'Asteroids: this week\'s close approaches, closest first, with the hazardous ones flagged and a chart',
+               len(rows) == 8 and lds == sorted(lds) and rows[0].startswith('433 Eros') and await page.locator('#nasa-neo .badge').count() == 2
+               and '8\nasteroids pass Earth' in stats and await page.locator('#nasa-neo canvas.neo-chart[aria-label]').count() == 1
+               and any(f'start_date={monday}' in c for c in fake.calls), json.dumps(lds))
+        await page.click('[data-neo=prev]'); await page.wait_for_timeout(500)
+        prev_week = (_dt.date.fromisoformat(monday) - _dt.timedelta(days=7)).isoformat()
+        await page.click('[data-neo=save]'); await page.wait_for_timeout(400)
+        record('NASA', 'Week arrows load other weeks; Save to notes makes a table note',
+               any(f'start_date={prev_week}' in c for c in fake.calls) and await page.inner_text('#pane h1') == f'Asteroids passing Earth, week of {prev_week}'
+               and await page.locator('#pane table tbody tr').count() == 8)
+        before = len(fake.calls)
+        await page.reload(); await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        await page.click('.dv-tab[data-tab-panel-id=asteroids]'); await page.wait_for_selector('#nasa-neo .neo-table')
+        record('NASA', 'Answers are kept in the browser: coming back asks NASA again for nothing', len([c for c in fake.calls[before:] if 'api.nasa.gov' in c]) == 0)
+        await page.evaluate("localStorage.removeItem('astronotes.nasa.cache')")
+        fake.status = 429
+        await page.click('.dv-tab[data-tab-panel-id=sky]')
+        await page.click('[data-sky=prev]'); await page.wait_for_selector('#nasa-sky .nasa-err')
+        limit_msg = await page.inner_text('#nasa-sky .nasa-err')
+        fake.status = 200
+        await page.click('#nasa-sky [data-sky=retry]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        record('NASA', 'NASA\'s limit reached: a clear message about the demo key, and Try again works afterwards', 'demo key' in limit_msg and 'Try again' in limit_msg)
+        await page.route('https://api.nasa.gov/**', lambda r: r.abort())
+        await page.click('[data-sky=prev]'); await page.wait_for_selector('#nasa-sky .nasa-err')
+        record('NASA', 'Offline: says NASA could not be reached, instead of breaking', 'Could not reach NASA' in await page.inner_text('#nasa-sky .nasa-err'))
+        record('NASA', 'No script errors in the NASA panes', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+
+        fake = FakeNasa(); fake.hostile = True
+        ctx, page, errors = await fresh(b, nasa=fake)
+        await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        bad = await page.locator('#nasa-sky img[src^="javascript"], #nasa-sky a[href^="javascript"], #nasa-sky script, #nasa-sky .nasa-title img').count()
+        record('Security', 'XSS: hostile text and javascript: links from NASA are shown as text or dropped', bad == 0 and not await page.evaluate('window.__xss') and '<img' in await page.inner_text('#nasa-sky .nasa-title'), f'injected={bad}')
+        await ctx.close()
+
+        fake = FakeNasa()
+        ctx, page, errors = await fresh(b, nasa=fake, init=f"window.ASTRONOTES_CONFIG = {{ googleClientId: '', nasaApi: '{WORKER}' }};")
+        await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        sky_src = await page.inner_text('#nasa-sky .nasa-src')
+        await page.click('.dv-tab[data-tab-panel-id=asteroids]'); await page.wait_for_selector('#nasa-neo .neo-table')
+        data_calls = [c for c in fake.calls if 'apod.nasa.gov/apod/image' not in c]
+        record('NASA', 'With your Worker set up, the browser only talks to it (never to api.nasa.gov) and sends no key',
+               data_calls and all(c.startswith(WORKER) for c in data_calls) and not any('api_key' in c for c in data_calls)
+               and 'your AstroNotes server' in sky_src and await page.locator('#nasa-neo tbody tr').count() == 8, json.dumps(data_calls)[:200])
+        await page.evaluate("localStorage.removeItem('astronotes.nasa.cache')"); fake.status = 503
+        await page.click('[data-neo=prev]'); await page.wait_for_selector('#nasa-neo .nasa-err')
+        record('NASA', 'Worker reports NASA\'s limit: the message is shown', 'limit' in (await page.inner_text('#nasa-neo .nasa-err')).lower())
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b, 390, 844)
+        await page.click('nav.tabs a[data-view=nasa]'); await page.wait_for_selector('#nasa-neo .neo-table'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        hdr = await page.evaluate("Math.round(document.querySelector('header.top').getBoundingClientRect().height)")
+        record('NASA', 'Phones: NASA in the header shows both, one above the other, with no sideways scrolling and a compact header',
+               over <= 0 and hdr <= 130 and not errors, f'overflow={over}px header={hdr}px')
         await ctx.close()
 
         # ---------- notes folder (v2 milestone 6) ----------
@@ -759,6 +914,8 @@ async def main():
         size, extra = gz(first), gz(panes)
         record('Performance', 'First load (HTML + app JS + CSS), gzipped, under 60 KB', size < 60_000 and len(first) == 5, f'{size/1024:.0f} KB in {len(first)} files')
         record('Performance', 'Pane layout code (wide screens only), gzipped, under 120 KB', 0 < extra < 120_000, f'{extra/1024:.0f} KB in {len(panes)} files')
+        na = gz([f for f in SHIPPED if f.name.startswith('nasa-')])
+        record('Performance', 'NASA panes code (fetched when first shown), gzipped, under 10 KB', 0 < na < 10_000, f'{na/1024:.1f} KB')
         va = gz([f for f in SHIPPED if f.name.startswith('vault-')])
         record('Performance', 'Notes folder code (Chrome and Edge only), gzipped, under 5 KB', 0 < va < 5_000, f'{va/1024:.1f} KB')
         gr = gz([f for f in SHIPPED if f.name.startswith('graph-')])

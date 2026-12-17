@@ -755,12 +755,13 @@ $('#copycode').addEventListener('click', () => navigator.clipboard.writeText($('
 // Narrow screens show one section at a time, chosen by the address (#notes, #orbits, #live).
 // Wide screens put the sections in panes (src/layout/dock.ts); then several can be visible at once,
 // and the address only says which pane to bring forward.
-const VIEWS = ['notes', 'orbits', 'live', 'graph'];
+const VIEWS = ['notes', 'orbits', 'live', 'graph', 'nasa'];
 const shown = new Set();     // sections currently on screen; only these animate or poll
 let dock = null;             // the pane controller, once the pane layout is up
 function setShown(v, on) {
   if (on === shown.has(v)) return;
   if (v === 'graph') showGraph(on);
+  if (on && (v === 'nasa' || v === 'sky' || v === 'asteroids')) showNasa(v);
   if (!on) { shown.delete(v); return; }
   shown.add(v);
   if (v === 'orbits') refreshInfo(true);
@@ -786,7 +787,7 @@ $$('nav.tabs a').forEach(a => a.addEventListener('click', e => {
 }));
 
 /** Used by main.ts to hand the sections over to the pane layout. */
-const paneEls = { files: $('aside.side'), note: $('#pane'), orbits: $('#v-orbits'), live: $('#v-live'), graph: $('#v-graph') };
+const paneEls = { files: $('aside.side'), note: $('#pane'), orbits: $('#v-orbits'), live: $('#v-live'), graph: $('#v-graph'), sky: $('#nasa-sky'), asteroids: $('#nasa-neo') };
 export const appLayout = {
   elements: () => paneEls,
   parking: () => $('main'),
@@ -795,12 +796,13 @@ export const appLayout = {
     dock = null;
     $('#v-notes').append(paneEls.files, paneEls.note);
     $('main').append(paneEls.orbits, paneEls.live, paneEls.graph);
+    $('#v-nasa').append(paneEls.sky, paneEls.asteroids);
     $('#resetlayout').hidden = true;
     shown.clear();
     route();
   },
   setShown,
-  markCurrent: v => markCurrent(v || ''),
+  markCurrent: v => markCurrent(v === 'sky' || v === 'asteroids' ? 'nasa' : v || ''),
   /** Before the panes are built: every section is shown by its pane, not by the address. */
   prepareDock() {
     detachedRoots.push(...Object.values(paneEls));
@@ -902,6 +904,24 @@ async function vaultAction(act) {
 }
 $('#vaultbox').addEventListener('click', e => { const b = e.target.closest('[data-vault]'); if (b) vaultAction(b.dataset.vault); });
 
+/* ---------- NASA: Sky today and Asteroids (loaded the first time they are shown) ---------- */
+let nasaView = null, nasaMod = null;
+const loadNasa = () => nasaMod ??= import('./nasa/nasa').catch(err => { nasaMod = null; throw err; });
+function showNasa(v) {
+  loadNasa().then(m => {
+    if (!nasaView) nasaView = new m.NasaView(paneEls.sky, paneEls.asteroids, {
+      api: () => (window.ASTRONOTES_CONFIG || {}).nasaApi || '',
+      createNote(title, body) {
+        const n = { id: uid(), title: uniqueTitle(title), body, updated: Date.now() };
+        notes.unshift(n); save(); renderSide(); openNote(n.id);
+        toast(`Saved to notes as “${n.title}”.`);
+      },
+    });
+    if (v !== 'asteroids') nasaView.showSky();
+    if (v !== 'sky') nasaView.showNeo();
+  }).catch(() => toast('The NASA panes could not load. Check your connection and try again.'));
+}
+
 /* ---------- graph view (loaded the first time it is shown) ---------- */
 let graphView = null, graphMod = null;
 const loadGraph = () => graphMod ??= import('./graph/graph').catch(err => { graphMod = null; throw err; });
@@ -950,6 +970,8 @@ function commands() {
     { label: 'Go to Orbits', run: () => goView('orbits') },
     { label: 'Go to Live data (ISS)', run: () => goView('live') },
     { label: 'Open the graph of linked notes', key: 'Ctrl+G', run: () => goView('graph') },
+    { label: 'NASA: picture of the day', run: () => { goView('nasa'); if (dock) dock.openPane('sky'); } },
+    { label: 'NASA: asteroids passing Earth this week', run: () => { goView('nasa'); if (dock) dock.openPane('asteroids'); } },
     { label: 'Graph: show only the links around this note', when: () => n, run: () => { goView('graph'); loadGraph().then(() => graphView && graphView.setOption('local', true)).catch(() => {}); } },
     { label: 'Graph: show every note', run: () => { goView('graph'); loadGraph().then(() => graphView && graphView.setOption('local', false)).catch(() => {}); } },
     { label: 'Orbits: play or pause', run: () => { goView('orbits'); setPlay(!sim.playing); } },

@@ -1,0 +1,236 @@
+{
+ "element_count": 9,
+ "near_earth_objects": {
+  "2026-12-14": [
+   {
+    "id": "3000000",
+    "name": "433 Eros",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000000",
+    "is_potentially_hazardous_asteroid": false,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 12,
+      "estimated_diameter_max": 27
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-14",
+      "epoch_date_close_approach": 1797217200000,
+      "relative_velocity": {
+       "kilometers_per_second": "5.0000"
+      },
+      "miss_distance": {
+       "kilometers": "230640.000",
+       "lunar": "0.6000"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   },
+   {
+    "id": "3000007",
+    "name": "(2026 XE2)",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000007",
+    "is_potentially_hazardous_asteroid": false,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 22,
+      "estimated_diameter_max": 49
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-14",
+      "epoch_date_close_approach": 1797235200000,
+      "relative_velocity": {
+       "kilometers_per_second": "21.1000"
+      },
+      "miss_distance": {
+       "kilometers": "26000000.000",
+       "lunar": "67.6379"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   }
+  ],
+  "2026-12-15": [
+   {
+    "id": "3000001",
+    "name": "(2026 XA1)",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000001",
+    "is_potentially_hazardous_asteroid": false,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 35,
+      "estimated_diameter_max": 78
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-15",
+      "epoch_date_close_approach": 1797339600000,
+      "relative_velocity": {
+       "kilometers_per_second": "7.3000"
+      },
+      "miss_distance": {
+       "kilometers": "2100000.000",
+       "lunar": "5.4631"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   },
+   {
+    "id": "bad1",
+    "name": "Mars-only",
+    "close_approach_data": [
+     {
+      "orbiting_body": "Mars"
+     }
+    ]
+   }
+  ],
+  "2026-12-16": [
+   {
+    "id": "3000002",
+    "name": "(2026 XB)",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000002",
+    "is_potentially_hazardous_asteroid": false,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 140,
+      "estimated_diameter_max": 313
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-16",
+      "epoch_date_close_approach": 1797444000000,
+      "relative_velocity": {
+       "kilometers_per_second": "9.6000"
+      },
+      "miss_distance": {
+       "kilometers": "7400000.000",
+       "lunar": "19.2508"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   }
+  ],
+  "2026-12-17": [
+   {
+    "id": "3000003",
+    "name": "99942 Apophis",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000003",
+    "is_potentially_hazardous_asteroid": true,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 310,
+      "estimated_diameter_max": 693
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-17",
+      "epoch_date_close_approach": 1797476400000,
+      "relative_velocity": {
+       "kilometers_per_second": "11.9000"
+      },
+      "miss_distance": {
+       "kilometers": "12000000.000",
+       "lunar": "31.2175"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   }
+  ],
+  "2026-12-18": [
+   {
+    "id": "3000004",
+    "name": "(2026 WQ3)",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000004",
+    "is_potentially_hazardous_asteroid": false,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 8,
+      "estimated_diameter_max": 18
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-18",
+      "epoch_date_close_approach": 1797580800000,
+      "relative_velocity": {
+       "kilometers_per_second": "14.2000"
+      },
+      "miss_distance": {
+       "kilometers": "1248000.000",
+       "lunar": "3.2466"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   }
+  ],
+  "2026-12-19": [
+   {
+    "id": "3000005",
+    "name": "(2026 XC4)",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000005",
+    "is_potentially_hazardous_asteroid": true,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 520,
+      "estimated_diameter_max": 1163
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-19",
+      "epoch_date_close_approach": 1797685200000,
+      "relative_velocity": {
+       "kilometers_per_second": "16.5000"
+      },
+      "miss_distance": {
+       "kilometers": "45000000.000",
+       "lunar": "117.0656"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   }
+  ],
+  "2026-12-20": [
+   {
+    "id": "3000006",
+    "name": "(2026 XD)",
+    "nasa_jpl_url": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3000006",
+    "is_potentially_hazardous_asteroid": false,
+    "estimated_diameter": {
+     "meters": {
+      "estimated_diameter_min": 60,
+      "estimated_diameter_max": 134
+     }
+    },
+    "close_approach_data": [
+     {
+      "close_approach_date": "2026-12-20",
+      "epoch_date_close_approach": 1797789600000,
+      "relative_velocity": {
+       "kilometers_per_second": "18.8000"
+      },
+      "miss_distance": {
+       "kilometers": "990000.000",
+       "lunar": "2.5754"
+      },
+      "orbiting_body": "Earth"
+     }
+    ]
+   }
+  ]
+ }
+}

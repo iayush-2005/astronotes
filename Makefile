@@ -7,7 +7,7 @@ WB_VERSION := $(shell grep -A1 'name = "wasm-bindgen"$$' engine/Cargo.lock | gre
 MSG        ?= Update AstroNotes
 PYABS      := $(if $(filter /%,$(PY)),$(PY),$(if $(findstring /,$(PY)),$(CURDIR)/$(PY),$(PY)))
 
-.PHONY: help setup install dev wasm build serve test typecheck licenses fixture qa-assets qa check accuracy pages deploy pr url clean
+.PHONY: help setup install dev wasm build serve test typecheck licenses fixture qa-assets qa check accuracy pages deploy pr url clean worker-install worker-dev worker-check worker-deploy worker-key
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -63,7 +63,7 @@ qa-assets:
 	@test -f $(QA_DIR)/axe/package/axe.min.js || (cd $(QA_DIR) && npm pack -q axe-core@4.14.1 && mkdir -p axe && tar xzf axe-core-4.14.1.tgz -C axe)
 	@test -f $(QA_DIR)/k19/package/dist/katex.min.js || (cd $(QA_DIR) && npm pack -q katex@0.19.1 && mkdir -p k19 && tar xzf katex-0.19.1.tgz -C k19)
 
-qa: qa-assets build ## Run the 135-check browser QA suite against dist/
+qa: qa-assets build ## Run the 155-check browser QA suite against dist/
 	$(PY) qa/qa_suite.py $(QA_DIR)/k19/package/dist $(QA_DIR)/axe/package/axe.min.js
 
 check: typecheck licenses test qa ## Everything CI runs before a deploy
@@ -93,6 +93,21 @@ pr: check ## Test, put your changes on a new branch and open a pull request (MSG
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 10; gh pr checks "$$url" >/dev/null 2>&1; [ $$? -ne 1 ] && break; done; \
 	gh pr checks "$$url" --watch --interval 20 || echo "Checks did not all pass (or the network dropped): see $$url"; \
 	echo ""; echo "To merge after review:  gh pr merge $$url --squash --delete-branch && git switch main && git pull"
+
+worker-install: ## NASA Worker: install Cloudflare's wrangler tool (in worker/)
+	cd worker && npm ci
+
+worker-dev: worker-install ## NASA Worker: run it locally at http://localhost:8787 (Ctrl+C to stop)
+	cd worker && WRANGLER_SEND_METRICS=false npx wrangler dev --port 8787
+
+worker-check: worker-install ## NASA Worker: build it exactly as Cloudflare will, without deploying
+	cd worker && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --outdir .wrangler-check
+
+worker-key: worker-install ## NASA Worker: store your NASA key as a secret on Cloudflare (asks for it)
+	cd worker && WRANGLER_SEND_METRICS=false npx wrangler secret put NASA_KEY
+
+worker-deploy: worker-install ## NASA Worker: deploy to Cloudflare (needs: npx wrangler login, once)
+	cd worker && WRANGLER_SEND_METRICS=false npx wrangler deploy
 
 url: ## Print the live site address
 	@gh api "repos/{owner}/{repo}/pages" --jq .html_url

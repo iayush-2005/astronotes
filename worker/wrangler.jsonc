@@ -1,0 +1,14 @@
+// Cloudflare Worker settings for the AstroNotes API. Deploy from this folder: npx wrangler deploy
+// The NASA key is a secret, set once with: npx wrangler secret put NASA_KEY   (never put it in this file)
+{
+  "name": "astronotes-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "vars": {
+    // Pages allowed to use this server: the live site and the local dev servers.
+    "ALLOWED_ORIGINS": "https://iayush-2005.github.io,http://localhost:8000,http://localhost:4173"
+  },
+  "observability": { "enabled": true },
+  "send_metrics": false
+}

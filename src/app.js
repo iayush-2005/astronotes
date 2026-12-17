@@ -8,6 +8,7 @@ import { rank, searchNotes, parseQuery } from './lib/search';
 import { createPalette, highlightIn } from './palette/palette';
 import { fileNameFor, uniquePath } from './lib/vault-sync';
 import { makeZip } from './lib/zip';
+import { Index as SortIndex, suggest, addTags, INBOX } from './lib/autosort';
 import { normFolder, folderOfPath, folderTree, allFolders, renameFolder, sortNotes, SORTS, dailyTitle, fillTemplate, DAILY, TEMPLATES, DAILY_DEFAULT, unlinkedMentions, linkFirstMention } from './lib/organize';
 
 /* ---------- helpers ---------- */
@@ -263,6 +264,14 @@ const saveFolders = () => store.set('astronotes.folders', extraFolders);
 const isTemplate = n => normFolder(n.folder).toLowerCase() === TEMPLATES.toLowerCase() || /\btemplate$/i.test(n.title.trim());
 const templates = () => sortNotes(notes.filter(isTemplate), 'title');
 const foldersNow = () => allFolders(notes, extraFolders);
+/* Auto-sort (v2 milestone 10): new notes start in the Inbox; the app suggests a folder and tags, and
+   files a note by itself when the match is clear (Undo in the message; can be turned off). */
+let autoFile = store.get('astronotes.autofile', true) !== false;
+let dismissed = new Set(store.get('astronotes.sugdismissed', []));
+const sortIndex = new SortIndex();
+const keptInInbox = new Set();   // notes whose automatic filing was undone: never refiled by themselves
+const inInbox = n => normFolder(n.folder).toLowerCase() === INBOX.toLowerCase();
+const suggestFor = n => suggest(sortIndex.update(notes), notes, n.id);
 
 /* The note editor. Editing starts in a plain text box (#body), which always works; the CodeMirror
    editor with live preview (src/editor) replaces it as soon as its code has loaded. If that code
@@ -286,13 +295,15 @@ function noteItem(n, showFolder) {
 function folderItem(node) {
   const open = !closedFolders.has(node.path.toLowerCase());
   const inner = node.folders.map(folderItem).join('') + node.notes.map(n => noteItem(n, false)).join('');
-  return `<li class="folder"><button class="fold" data-folder="${esc(node.path)}" aria-expanded="${open}" title="${esc(node.path)}"><span class="caret" aria-hidden="true"></span><span class="fname">${esc(node.name)}</span><span class="fcount">${node.count}</span></button>${open && inner ? `<ul>${inner}</ul>` : ''}</li>`;
+  const inbox = node.path.toLowerCase() === INBOX.toLowerCase();
+  return `<li class="folder${inbox ? ' inbox' : ''}"><div class="frow"><button class="fold" data-folder="${esc(node.path)}" aria-expanded="${open}" title="${esc(node.path)}"><span class="caret" aria-hidden="true"></span><span class="fname">${esc(node.name)}</span><span class="fcount">${node.count}</span></button>${inbox && node.count ? `<button class="btn sm sortinbox" data-act="sortinbox" title="File the Inbox notes that clearly match a folder">Sort</button>` : ''}</div>${open && inner ? `<ul>${inner}</ul>` : ''}</li>`;
 }
 /** The list: a flat, filtered list while searching or filtering by tag; otherwise Pinned, then folders, then the rest. */
 function listHTML() {
   if (q || tagF) { const v = visible(); return v.length ? v.map(n => noteItem(n, true)).join('') : `<li class="hint" style="padding:8px 12px">No notes match.</li>`; }
   if (!notes.length && !extraFolders.length) return `<li class="hint" style="padding:8px 12px">No notes yet.</li>`;
   const pinned = sortNotes(notes.filter(n => pins.has(n.id)), sortBy), t = folderTree(notes, extraFolders, sortBy);
+  t.folders.sort((a, b) => (b.path.toLowerCase() === INBOX.toLowerCase()) - (a.path.toLowerCase() === INBOX.toLowerCase()));   // Inbox first
   return (pinned.length ? `<li class="group" aria-hidden="true">Pinned</li>${pinned.map(n => noteItem(n, true)).join('')}<li class="group" aria-hidden="true">All notes</li>` : '')
     + t.folders.map(folderItem).join('') + t.notes.map(n => noteItem(n, false)).join('');
 }
@@ -323,6 +334,7 @@ function renderPane() {
   pane.innerHTML = `<article class="note">
     <div class="note-head"><h1>${esc(n.title)}</h1><button class="btn alt" data-act="edit" aria-keyshortcuts="E">Edit <kbd aria-hidden="true">E</kbd></button><button class="btn ghost" data-act="pin" aria-pressed="${pinned}" aria-keyshortcuts="P">${pinned ? 'Unpin' : 'Pin'} <kbd aria-hidden="true">P</kbd></button><button class="btn ghost danger" data-act="del">Delete</button></div>
     <div class="meta"><label class="movesel" title="Move to a folder"><span class="sr">Folder</span><select data-act="move">${folderOpts}</select></label> · Edited ${esc(ago(n.updated))} · ${out} link${out === 1 ? '' : 's'} out · ${back.length} backlink${back.length === 1 ? '' : 's'}</div>
+    ${suggestHTML(n)}
     ${isTemplate(n) ? `<p class="notice tpl">This is a template. <button class="btn sm" data-act="usetpl">New note from it</button></p>` : ''}
     <div class="md">${md(n.body)}</div>
     <section class="backlinks"><h2>Linked from</h2>${back.length ? `<ul>${back.map(b => `<li><a href="#" class="wl" data-note="${esc(b.title)}">${esc(b.title)}</a></li>`).join('')}</ul>` : '<p class="hint">No other note links here yet.</p>'}</section>
@@ -404,6 +416,13 @@ function saveEdit() {
   Object.assign(n, { title, body, updated: Date.now() }); delete n.sample;
   clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); const ok = save(); renderSide(); renderPane();
   if (ok) toast(relinked ? `Saved. Updated links in ${relinked} other note${relinked > 1 ? 's' : ''}.` : 'Saved.');
+  if (ok && autoFile && inInbox(n) && !dismissed.has(n.id) && !keptInInbox.has(n.id)) {
+    const s = suggestFor(n);
+    if (s.sure && s.folder) {
+      moveNote(n.id, s.folder, true);
+      toast(`Saved and filed in ${s.folder.replace(/\//g, ' / ')}.`, 'Undo', () => { keptInInbox.add(n.id); moveNote(n.id, INBOX, true); });
+    }
+  }
 }
 /** Leave the editor without losing work: save if anything changed; drop a new note left empty. */
 function leaveEdit() {
@@ -418,8 +437,9 @@ function cancelEdit() {
   clearTimeout(previewTimer); editing = null; store.del('astronotes.draft'); renderSide(); renderPane();
 }
 function newNote(title = '') {
-  const n = { id: uid(), title: uniqueTitle(title || 'Untitled note'), body: '', updated: Date.now() };
+  const n = { id: uid(), title: uniqueTitle(title || 'Untitled note'), body: '', updated: Date.now(), folder: INBOX };
   notes.push(n); save(); q = ''; $('#q').value = ''; tagF = null;
+  closedFolders.delete(INBOX.toLowerCase());
   sel = n.id; editing = { fresh: true }; renderSide(); renderPane();
   if (!title) $('#title').select();
 }
@@ -430,7 +450,7 @@ function togglePin(id = sel) {
   pins.has(id) ? pins.delete(id) : pins.add(id); savePins(); renderSide(); if (!editing) renderPane();
   toast(pins.has(id) ? 'Pinned to the top of the list.' : 'Unpinned.');
 }
-function moveNote(id, folder) {
+function moveNote(id, folder, quiet = false) {
   const n = notes.find(x => x.id === id); if (!n) return;
   const f = normFolder(folder);
   if (f.toLowerCase() === normFolder(n.folder).toLowerCase()) return;
@@ -438,7 +458,31 @@ function moveNote(id, folder) {
   n.updated = Date.now(); delete n.sample;                 // a move travels through sync like an edit
   closedFolders.delete(f.toLowerCase()); store.set('astronotes.closed', [...closedFolders]);
   save(); renderSide(); if (!editing) renderPane();
-  toast(f ? `Moved to ${f.replace(/\//g, ' / ')}.` : 'Moved out of its folder.');
+  if (!quiet) toast(f ? `Moved to ${f.replace(/\//g, ' / ')}.` : 'Moved out of its folder.');
+}
+/** Files every Inbox note whose folder is a clear match; the rest stay for a person to decide. */
+function sortInbox() {
+  const box = notes.filter(inInbox), moves = [];
+  for (const n of box) { const s = suggestFor(n); if (s.sure && s.folder) moves.push([n.id, s.folder]); }
+  if (!box.length) return toast('The Inbox is empty.');
+  if (!moves.length) return toast(`No clear match for the ${box.length} note${box.length === 1 ? '' : 's'} in the Inbox yet. Open one to see suggestions.`);
+  moves.forEach(([id, f]) => moveNote(id, f, true));
+  toast(`Filed ${moves.length} of ${box.length} Inbox note${box.length === 1 ? '' : 's'}.`, 'Undo', () => moves.forEach(([id]) => moveNote(id, INBOX, true)));
+}
+function setAutoFile(on) { autoFile = on; store.set('astronotes.autofile', on); if (!editing) renderPane(); toast(on ? 'New notes are filed automatically when the match is clear.' : 'Automatic filing is off; suggestions still show.'); }
+/** The suggestion card under an Inbox note's title (and tag ideas under any note). */
+function suggestHTML(n) {
+  if (dismissed.has(n.id) || isTemplate(n)) return '';
+  const s = suggestFor(n), box = inInbox(n);
+  if (!box && !s.tags.length) return '';
+  const fname = f => esc(f.replace(/\//g, ' / '));
+  const why = [s.because.length ? `similar to ${s.because.map(t => `“${esc(t)}”`).join(' and ')}` : '', s.linked.length ? `linked with ${s.linked.map(t => `“${esc(t)}”`).join(', ')}` : ''].filter(Boolean).join('; ');
+  const folderRow = !box ? '' : s.folder
+    ? `<div class="sugrow"><span class="suglabel">Folder</span><button class="btn sm primary" data-act="sugmove" data-folder="${esc(s.folder)}">Move to ${fname(s.folder)}</button>${s.others.map(o => `<button class="btn sm" data-act="sugmove" data-folder="${esc(o.folder)}">${fname(o.folder)}</button>`).join('')}${why ? `<small>Because it is ${why}.</small>` : ''}</div>`
+    : `<div class="sugrow"><span class="suglabel">Folder</span><small>${foldersNow().some(f => f.toLowerCase() !== INBOX.toLowerCase()) ? 'No clear match yet. Keep writing, or choose one from the folder menu above.' : 'Make a folder or two (folder menu above) and new notes will be matched to them.'}</small></div>`;
+  const tagRow = s.tags.length ? `<div class="sugrow"><span class="suglabel">Tags</span>${s.tags.map(t => `<button class="chip" data-act="sugtag" data-tag="${esc(t)}">+ #${esc(t)}</button>`).join('')}</div>` : '';
+  return `<section class="suggest" aria-label="Suggestions">${folderRow}${tagRow}
+    <div class="sugfoot">${box ? `<label><input type="checkbox" data-act="autofile"${autoFile ? ' checked' : ''}> File new notes by themselves when the match is clear</label>` : ''}<button class="btn sm ghost" data-act="sugdismiss">Hide for this note</button></div></section>`;
 }
 function askFolderName(msg, value = '') {
   const r = prompt(msg, value);
@@ -514,6 +558,7 @@ function delNote(btn) {
 }
 
 $('#list').addEventListener('click', e => {
+  if (e.target.closest('[data-act=sortinbox]')) return sortInbox();
   const f = e.target.closest('button[data-folder]');
   if (f) { const k = f.dataset.folder.toLowerCase(); closedFolders.has(k) ? closedFolders.delete(k) : closedFolders.add(k); store.set('astronotes.closed', [...closedFolders]); renderSide(); $(`#list button[data-folder="${CSS.escape(f.dataset.folder)}"]`)?.focus(); return; }
   const b = e.target.closest('button[data-id]'); if (b) select(b.dataset.id);
@@ -530,9 +575,14 @@ $('#pane').addEventListener('click', e => {
   if (a.matches('a.wl')) { e.preventDefault(); if (editing) return; openTitle(unesc(a.dataset.note)); }
   else if (a.matches('a.tag')) { e.preventDefault(); tagF = a.dataset.tag; renderSide(); }
   else if (a.dataset.act !== 'move') ({ edit: () => { editing = {}; renderPane(); }, save: saveEdit, cancel: cancelEdit, new: () => newNote(), del: () => delNote(a), preview: () => togglePreview(a),
-    pin: () => togglePin(), usetpl: () => { const t = notes.find(x => x.id === sel); if (t) newFromTemplate(t); }, linkmention: () => linkMention(a.dataset.id) })[a.dataset.act]?.();
+    pin: () => togglePin(), usetpl: () => { const t = notes.find(x => x.id === sel); if (t) newFromTemplate(t); }, linkmention: () => linkMention(a.dataset.id),
+    sugmove: () => moveNote(sel, a.dataset.folder),
+    sugtag: () => { const n = notes.find(x => x.id === sel); if (!n) return; n.body = addTags(n.body, [a.dataset.tag]); n.updated = Date.now(); delete n.sample; save(); renderSide(); renderPane(); toast(`Added #${a.dataset.tag}.`); },
+    sugdismiss: () => { dismissed.add(sel); store.set('astronotes.sugdismissed', [...dismissed].slice(-500)); renderPane(); },
+    autofile: () => {} })[a.dataset.act]?.();
 });
 $('#pane').addEventListener('change', e => {
+  if (e.target.matches('input[data-act=autofile]')) return setAutoFile(e.target.checked);
   const s = e.target.closest('select[data-act=move]'); if (!s) return;
   if (s.value === ':new') newFolder(sel); else moveNote(sel, s.value);
 });
@@ -1103,6 +1153,8 @@ function commands() {
       ...foldersNow().filter(f => f.toLowerCase() !== (n.folder || '').toLowerCase()).map(f => ({ label: `Move this note to: ${f}`, run: () => moveNote(n.id, f) })),
       { label: 'Move this note to a new folder…', run: () => newFolder(n.id) }] : []),
     { label: 'New folder…', run: () => newFolder() },
+    { label: 'Sort the Inbox: file notes that clearly match a folder', run: sortInbox },
+    { label: autoFile ? 'Auto-filing: turn off' : 'Auto-filing: turn on', run: () => setAutoFile(!autoFile) },
     ...foldersNow().flatMap(f => [{ label: `Rename folder: ${f}…`, run: () => renameFolderAction(f) }, { label: `Delete folder: ${f}…`, run: () => deleteFolderAction(f) }]),
     ...SORTS.filter(x => x.key !== sortBy).map(x => ({ label: `Sort notes: ${x.label}`, run: () => setSort(x.key) })),
     { label: 'Save note', key: 'Ctrl+S', when: () => editing, run: saveEdit },

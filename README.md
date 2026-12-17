@@ -128,8 +128,8 @@ See `qa/accuracy/README.md` to re-run the accuracy validation.
 6. **Vault folder** — notes as real `.md` files on disk (File System Access API). *(done)*
 7. **Astro tools as panes**, NASA data through a Cloudflare Worker that holds the key. *(done)*
 8. **Notes-first redesign** — a sidebar, light / dark / system themes, a serif for titles and monospace labels, single-key shortcuts (**N** new note, **E** edit). Astronomy moves to a side section that opens from the sidebar. *(done)*
-9. **Managing notes** — folders (nested; they become subfolders in a notes folder and travel through Drive sync, backups and the .zip), pinned notes (**P**), sorting, unlinked mentions with one-click linking, daily notes (**D**), and templates (any note titled "… template" or kept in a Templates folder; `{{date}}`, `{{time}}`, `{{title}}`, `{{weekday}}`, `{{longdate}}` are filled in). *(this milestone)*
-10. **Auto-sort** — new notes land in an Inbox; an on-device algorithm suggests a folder and tags.
+9. **Managing notes** — folders (nested; they become subfolders in a notes folder and travel through Drive sync, backups and the .zip), pinned notes (**P**), sorting, unlinked mentions with one-click linking, daily notes (**D**), and templates (any note titled "… template" or kept in a Templates folder; `{{date}}`, `{{time}}`, `{{title}}`, `{{weekday}}`, `{{longdate}}` are filled in). *(done)*
+10. **Auto-sort** — new notes land in an Inbox. On the device (no AI service), each note is compared with the notes already in each folder (TF-IDF word weights, with title words, tags and links counting extra); a folder that clearly wins is suggested with the reason, plus tag ideas. Saving an Inbox note files it by itself when the match is clear (Undo; can be turned off), and **Sort** on the Inbox files every clear match. *(this milestone)*
 11. **AI search** — a small model running in the browser finds notes by meaning. Free and private.
 12. **Release v2.0.**
 

@@ -662,6 +662,67 @@ async def main():
         record('Organise', 'No script errors while organising', not errors, '; '.join(errors)[:200])
         await ctx.close()
 
+        # ---------- auto-sort (v2 milestone 10) ----------
+        LIB = [
+            ['Mars', 'Planets', 'Mars is the red planet with a thin carbon dioxide atmosphere, two small moons Phobos and Deimos, and the giant volcano Olympus Mons. #planets #mars'],
+            ['Venus', 'Planets', 'Venus has a thick carbon dioxide atmosphere and the hottest planet surface; it rotates backwards. Brightest planet in the evening sky. #planets'],
+            ['Jupiter', 'Planets', 'Jupiter is the largest planet, a gas giant with the Great Red Spot storm and four Galilean moons seen in small telescopes. #planets'],
+            ['ISS', 'Spaceflight', 'The International Space Station orbits Earth every 93 minutes; crew arrive on Soyuz and Crew Dragon spacecraft. #spaceflight'],
+            ['Chandrayaan-3', 'Spaceflight', 'ISRO landed Chandrayaan-3 near the lunar south pole; the Vikram lander and Pragyan rover worked for one lunar day. #spaceflight #isro'],
+            ['Artemis II', 'Spaceflight', 'Artemis II sends a crew of four around the Moon on the Orion spacecraft launched by the SLS rocket. #spaceflight'],
+            ['Dobsonian', 'Telescopes', 'A Dobsonian telescope is a Newtonian reflector on a simple alt-azimuth mount; big aperture for the money. Collimate the mirror. #telescopes #gear'],
+            ['Eyepieces', 'Telescopes', 'Eyepiece focal length sets magnification: telescope focal length divided by eyepiece focal length. Wide field eyepieces help. #telescopes #gear'],
+            ['Barlow lens', 'Inbox', 'A Barlow lens doubles the eyepiece magnification of a telescope without changing eyepieces.'],
+            ['Gaganyaan', 'Inbox', 'ISRO plans to fly a crew of three on the Gaganyaan spacecraft into Earth orbit, a first Indian crewed spaceflight.'],
+            ['Groceries', 'Inbox', 'Buy rice, lentils, coffee and bread on the way home.'],
+        ]
+        SEED = "lib => { const t = Date.now() - 86400000; localStorage.setItem('astronotes.v1', JSON.stringify({ notes: lib.map(([title, folder, body], i) => ({ id: 'n' + i, title, folder, body, updated: t + i })) })); }"
+        SAT = 'Saturn is a gas giant planet with bright rings and many moons; Titan has a thick atmosphere.'
+        ctx, page, errors = await fresh(b)
+        await page.evaluate(SEED, LIB); await page.reload(); await page.wait_for_timeout(800)
+        first = await page.get_attribute('#list .fold >> nth=0', 'data-folder')
+        await page.click('#pane h1'); await page.keyboard.press('n'); await page.wait_for_timeout(300)
+        await page.fill('#title', 'Saturn'); await fill_body(page, SAT)
+        started = await page.evaluate(FOLDER_OF, 'Untitled note')   # stored under its first title until saved
+        await page.keyboard.press('Control+s'); await page.wait_for_timeout(500)
+        filed, msg = await page.evaluate(FOLDER_OF, 'Saturn'), await page.inner_text('#toast')
+        record('Auto-sort', 'A new note starts in the Inbox (listed first); on save a clear match files it by itself, and says where',
+               first == 'Inbox' and started == 'Inbox' and filed == 'Planets' and 'filed in Planets' in msg, json.dumps([first, started, filed, msg]))
+        await page.click('#toast button:has-text("Undo")'); await page.wait_for_timeout(300)
+        back = await page.evaluate(FOLDER_OF, 'Saturn')
+        await page.click('#pane [data-act=edit]'); await fill_body(page, SAT + ' Cassini studied it.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(500)
+        record('Auto-sort', 'Undo puts it back in the Inbox, and it is not filed again by itself', back == 'Inbox' and await page.evaluate(FOLDER_OF, 'Saturn') == 'Inbox')
+        await page.click(note('Barlow lens')); await page.wait_for_timeout(300)
+        card = await page.inner_text('#pane .suggest')
+        serious = await axe_serious(page)
+        await page.click('#pane .suggest [data-act=sugtag][data-tag=telescopes]'); await page.wait_for_timeout(300)
+        tagged = (await note_body(page, 'Barlow lens')).rstrip().endswith('#telescopes')
+        await page.click('#pane .suggest [data-act=sugmove] >> nth=0'); await page.wait_for_timeout(300)
+        record('Auto-sort', 'An Inbox note shows a suggested folder with the reason, and tag ideas; one click moves it or adds a tag',
+               'Move to Telescopes' in card and 'Eyepieces' in card and tagged and await page.evaluate(FOLDER_OF, 'Barlow lens') == 'Telescopes', card.replace('\n', ' | ')[:200])
+        record('Accessibility', 'axe WCAG 2.2 AA, suggestion card', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await page.click('#list .sortinbox'); await page.wait_for_timeout(400)
+        msg = await page.inner_text('#toast')
+        record('Auto-sort', 'Sort (asked for) files the Inbox notes that clearly match, Saturn included, and leaves the rest (Groceries stays)',
+               await page.evaluate(FOLDER_OF, 'Gaganyaan') == 'Spaceflight' and await page.evaluate(FOLDER_OF, 'Saturn') == 'Planets'
+               and await page.evaluate(FOLDER_OF, 'Groceries') == 'Inbox' and 'Filed 2 of 3' in msg, msg)
+        await page.click(note('Groceries')); await page.wait_for_timeout(200)
+        quiet = 'No clear match yet' in await page.inner_text('#pane .suggest')
+        await page.uncheck('#pane input[data-act=autofile]'); await page.wait_for_timeout(200)
+        await page.click('#pane h1'); await page.keyboard.press('n'); await page.fill('#title', 'Uranus'); await fill_body(page, 'Uranus is an ice giant planet tipped on its side, with faint rings and many moons; thick atmosphere of hydrogen.')
+        await page.keyboard.press('Control+s'); await page.wait_for_timeout(400)
+        await page.reload(); await page.wait_for_timeout(600)
+        record('Auto-sort', 'With automatic filing turned off, notes stay in the Inbox (choice remembered); unclear notes say so',
+               quiet and await page.evaluate(FOLDER_OF, 'Uranus') == 'Inbox' and await page.evaluate("localStorage.getItem('astronotes.autofile')") == 'false')
+        record('Auto-sort', 'No script errors while sorting', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+        ctx, page, errors = await fresh(b, init="localStorage.setItem('astronotes.theme', 'dark')")
+        await page.evaluate(SEED, LIB); await page.reload(); await page.wait_for_timeout(800)
+        await page.click(note('Barlow lens')); await page.wait_for_timeout(300)
+        serious = await axe_serious(page)
+        record('Accessibility', 'axe WCAG 2.2 AA, suggestion card and Inbox, dark theme', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await ctx.close()
+
         # ---------- NASA: Sky today and Asteroids (v2 milestone 7) ----------
         today = _dt.datetime.now(_dt.timezone.utc).date()
         monday = (today - _dt.timedelta(days=today.weekday())).isoformat()
@@ -819,10 +880,10 @@ async def main():
         await page.evaluate("dispatchEvent(new Event('focus'))"); await page.wait_for_timeout(500)
         asked = 'Reconnect' in await page.inner_text('#vaultbox')
         await page.click('#new'); await page.fill('#title', 'Written while disconnected'); await fill_body(page, 'Kept in the browser until Reconnect.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(800)
-        before = 'Written while disconnected.md' in await page.evaluate(FOLDER)
+        before = 'Inbox/Written while disconnected.md' in await page.evaluate(FOLDER)   # new notes start in the Inbox (v2 milestone 10)
         serious = await axe_serious(page)
         await page.click('[data-vault=reconnect]'); await page.wait_for_timeout(1500)
-        after = (await page.evaluate(FOLDER)).get('Written while disconnected.md')
+        after = (await page.evaluate(FOLDER)).get('Inbox/Written while disconnected.md')
         record('Folder', 'When the browser asks again for permission: Reconnect appears, edits wait in the browser, then reach the folder',
                asked and not before and after == 'Kept in the browser until Reconnect.', f'asked={asked} before={before}')
         record('Accessibility', 'axe WCAG 2.2 AA, notes folder box (Reconnect), desktop', not serious, json.dumps(serious)[:300] if serious else 'no violations')
@@ -831,7 +892,7 @@ async def main():
         files = await page.evaluate(FOLDER)
         bad = await page.locator('#list img, #list svg, #pane img[src=x], #pane svg[onload]').count()
         record('Security', 'Folder: odd or hostile titles stay inside the folder as safe file names; hostile files stay text',
-               not any('..' in k.split('/')[0] and not k.startswith('.trash') for k in files) and 'outside -img src=x onerror=-window.__xss=41--.md' in files
+               not any('..' in k.split('/')[0] and not k.startswith('.trash') for k in files) and 'Inbox/outside -img src=x onerror=-window.__xss=41--.md' in files
                and bad == 0 and not await page.evaluate('window.__xss'), json.dumps([k for k in files if 'outside' in k or 'svg' in k]))
         await page.click('[data-vault=close]'); await page.wait_for_timeout(400)
         kept = len(await page.evaluate(FOLDER)) > 5 and len(await page.evaluate(TITLES)) > 5

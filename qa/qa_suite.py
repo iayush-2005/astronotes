@@ -118,6 +118,15 @@ async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None, bloc
     await page.goto(PAGE); await page.wait_for_timeout(800)
     return ctx, page, errors
 
+# Notes folder tests use the browser's private file system (OPFS) as the folder: it has the same
+# handle API as a real folder on disk, and the picker can't be clicked in a headless browser.
+PICK = "window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('vault', { create: true });"
+FOLDER = """async () => { const out = {}; const walk = async (d, p) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') await walk(h, p + n + '/'); else out[p + n] = await (await h.getFile()).text(); } };
+  await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('vault', { create: true }), ''); return out; }"""
+OUTSIDE = """async ([path, text]) => { let d = await (await navigator.storage.getDirectory()).getDirectoryHandle('vault', { create: true }); const parts = path.split('/'); const name = parts.pop();
+  for (const p of parts) d = await d.getDirectoryHandle(p, { create: true }); if (text === null) return d.removeEntry(name);
+  const w = await (await d.getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close(); }"""
+
 async def axe_serious(page):
     await page.add_script_tag(content=AXE)
     v = await page.evaluate("axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes[0].target.join(' ') })))")
@@ -467,6 +476,119 @@ async def main():
         record('Responsive', 'No sideways scrolling, editor, phone', over <= 0, f'{over}px overflow')
         await ctx.close()
 
+        # ---------- notes folder (v2 milestone 6) ----------
+        STORED = "title => (JSON.parse(localStorage.getItem('astronotes.v1')).notes.find(n => n.title === title) || {}).body"
+        TITLES = "JSON.parse(localStorage.getItem('astronotes.v1')).notes.map(n => n.title).sort()"
+        ctx, page, errors = await fresh(b, init=PICK)
+        offered = 'Open a folder' in await page.inner_text('#vaultbox')
+        await page.evaluate(OUTSIDE, ['Planets.md', 'The folder already had a Planets note.'])
+        await page.evaluate(OUTSIDE, ['Missions/Mangalyaan.md', 'Reached Mars in 2014. See [[Planets]].'])
+        await page.evaluate(OUTSIDE, ['.obsidian/workspace.md', 'settings, not a note'])
+        await page.evaluate(OUTSIDE, ['Huge.md', 'x' * 2_100_000])
+        await page.click('#list li:has-text("Orbital elements") button'); await page.click('#pane [data-act=edit]')
+        await fill_body(page, 'My own notes on elements.'); await page.keyboard.press('Control+s')
+        await page.click('#list li:has-text("Planets") button'); await page.click('#pane [data-act=edit]')
+        await fill_body(page, 'My planets note from the app.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(200)
+        await page.click('[data-vault=open]'); await page.wait_for_timeout(1500)
+        files = await page.evaluate(FOLDER)
+        names = sorted(k for k in files if not k.startswith('.'))
+        titles = await page.evaluate(TITLES)
+        record('Folder', 'Chrome and Edge offer "Open a folder"; opening one brings its notes in (subfolders too) and writes the app\'s notes out',
+               offered and names == ['Huge.md', 'Missions/Mangalyaan.md', 'Orbital elements.md', 'Planets (from this browser).md', 'Planets.md']
+               and titles == ['Mangalyaan', 'Orbital elements', 'Planets', 'Planets (from this browser)']
+               and files['Planets.md'] == 'The folder already had a Planets note.' and files['Planets (from this browser).md'] == 'My planets note from the app.', json.dumps([names, titles]))
+        record('Folder', 'Untouched sample notes, hidden folders (.obsidian) and files over 2 MB are left out, and the box says so',
+               "Kepler's laws" not in titles and 'workspace' not in titles and 'Huge' not in titles and 'too big' in await page.inner_text('#vaultbox'))
+        await page.evaluate(OUTSIDE, ['Planets.md', 'Edited in Zed.'])
+        await page.evaluate(OUTSIDE, ['Missions/Chandrayaan-3.md', 'Landed near the lunar south pole.'])
+        await page.wait_for_timeout(5000)
+        record('Folder', 'Edits and new files made in another program (Zed, Obsidian) appear within a few seconds',
+               await page.evaluate(STORED, 'Planets') == 'Edited in Zed.' and 'Chandrayaan-3' in await page.locator('#list li b').all_inner_texts())
+        await page.click('#list li:has-text("Chandrayaan-3") button'); await page.click('#pane [data-act=edit]')
+        await page.fill('#title', 'Chandrayaan 3 landing'); await fill_body(page, 'Landed 23 Aug 2023.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(1200)
+        files = await page.evaluate(FOLDER)
+        record('Folder', 'Editing and renaming a note rewrites and renames its file, in the same subfolder',
+               files.get('Missions/Chandrayaan 3 landing.md') == 'Landed 23 Aug 2023.' and 'Missions/Chandrayaan-3.md' not in files)
+        await page.click('#list li:has-text("Mangalyaan") button'); await page.click('#pane [data-act=del]'); await page.click('#pane [data-act=del]'); await page.wait_for_timeout(1200)
+        files = await page.evaluate(FOLDER)
+        trashed = [k for k in files if k.startswith('.trash/Missions/Mangalyaan')]
+        await page.click('.toast button:has-text("Undo")'); await page.wait_for_timeout(1200)
+        back = await page.evaluate(FOLDER)
+        record('Folder', 'Deleting a note moves its file to .trash (never destroyed); Undo puts it back in its subfolder',
+               len(trashed) == 1 and back.get('Missions/Mangalyaan.md') == 'Reached Mars in 2014. See [[Planets]].' and 'Mangalyaan.md' not in back, json.dumps(trashed))
+        await page.evaluate(OUTSIDE, ['Orbital elements.md', 'Changed in Zed at the same time.'])
+        await page.click('#list li:has-text("Orbital elements") button'); await page.click('#pane [data-act=edit]')
+        await fill_body(page, 'Changed in the app at the same time.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(1500)
+        files = await page.evaluate(FOLDER)
+        record('Folder', 'Changed in both places at once: both versions are kept, the other as a conflict copy',
+               files.get('Orbital elements.md') == 'Changed in the app at the same time.' and files.get('Orbital elements (conflict copy).md') == 'Changed in Zed at the same time.'
+               and 'Orbital elements (conflict copy)' in await page.evaluate(TITLES))
+        await page.click('#list li:has-text("Planets (from this browser)") button'); await page.click('#pane [data-act=edit]'); await page.wait_for_selector('.cm-editor #body')
+        await page.evaluate(OUTSIDE, ['Planets (from this browser).md', 'Changed in Zed while the app was editing it.'])
+        await page.wait_for_timeout(5000)
+        await fill_body(page, 'Finished my edit.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(1500)
+        files = await page.evaluate(FOLDER)
+        copies = [v for k, v in files.items() if k.startswith('Planets (from this browser) (conflict copy')]
+        record('Folder', 'A file changed while its note is open for editing: saving keeps both versions',
+               files.get('Planets (from this browser).md') == 'Finished my edit.' and copies == ['Changed in Zed while the app was editing it.'], json.dumps(sorted(files)))
+        await page.evaluate(OUTSIDE, ['Planets.md', None]); await page.wait_for_timeout(5000)
+        gone = 'Planets' not in await page.evaluate(TITLES)
+        tomb = await page.evaluate("Object.keys(JSON.parse(localStorage.getItem('astronotes.tombs') || '{}')).length") > 0
+        record('Folder', 'A file deleted in another program removes its note (and tells Drive sync)', gone and tomb)
+        await page.reload(); await page.wait_for_timeout(1800)
+        record('Folder', 'After a reload the folder is remembered and reconnects by itself', 'Folder: vault' in await page.inner_text('#vaultbox') and 'Saved' in await page.inner_text('#vaultbox'))
+        # The browser withdraws the permission (as after a restart, until the user allows it again).
+        await page.evaluate("() => { FileSystemHandle.prototype.queryPermission = async () => window.__allowed ? 'granted' : 'prompt'; FileSystemHandle.prototype.requestPermission = async () => { window.__allowed = true; return 'granted'; }; }")
+        await page.evaluate("dispatchEvent(new Event('focus'))"); await page.wait_for_timeout(500)
+        asked = 'Reconnect' in await page.inner_text('#vaultbox')
+        await page.click('#new'); await page.fill('#title', 'Written while disconnected'); await fill_body(page, 'Kept in the browser until Reconnect.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(800)
+        before = 'Written while disconnected.md' in await page.evaluate(FOLDER)
+        serious = await axe_serious(page)
+        await page.click('[data-vault=reconnect]'); await page.wait_for_timeout(1500)
+        after = (await page.evaluate(FOLDER)).get('Written while disconnected.md')
+        record('Folder', 'When the browser asks again for permission: Reconnect appears, edits wait in the browser, then reach the folder',
+               asked and not before and after == 'Kept in the browser until Reconnect.', f'asked={asked} before={before}')
+        record('Accessibility', 'axe WCAG 2.2 AA, notes folder box (Reconnect), desktop', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await page.click('#new'); await page.fill('#title', '../../outside <img src=x onerror="window.__xss=41">'); await fill_body(page, '<script>window.__xss=42</script>'); await page.keyboard.press('Control+s')
+        await page.evaluate(OUTSIDE, ['<svg onload="window.__xss=43">.md', '<img src=x onerror="window.__xss=44">']); await page.wait_for_timeout(5000)
+        files = await page.evaluate(FOLDER)
+        bad = await page.locator('#list img, #list svg, #pane img[src=x], #pane svg[onload]').count()
+        record('Security', 'Folder: odd or hostile titles stay inside the folder as safe file names; hostile files stay text',
+               not any('..' in k.split('/')[0] and not k.startswith('.trash') for k in files) and 'outside -img src=x onerror=-window.__xss=41--.md' in files
+               and bad == 0 and not await page.evaluate('window.__xss'), json.dumps([k for k in files if 'outside' in k or 'svg' in k]))
+        await page.click('[data-vault=close]'); await page.wait_for_timeout(400)
+        kept = len(await page.evaluate(FOLDER)) > 5 and len(await page.evaluate(TITLES)) > 5
+        record('Folder', 'Close folder: back to browser-only storage; the files and the notes both stay', 'Open a folder' in await page.inner_text('#vaultbox') and kept)
+        record('Folder', 'No script errors while using a notes folder', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b, init="Object.defineProperty(window, 'showDirectoryPicker', { value: undefined });")
+        hidden = await page.locator('#vaultbox').is_hidden()
+        async with page.expect_download() as dl_info:
+            await page.click('#zip')
+        dl = await dl_info.value
+        zpath = await dl.path()
+        import zipfile
+        with zipfile.ZipFile(zpath) as z:
+            ok_zip = z.testzip() is None
+            zipped = {i.filename: z.read(i).decode('utf-8') for i in z.infolist()}
+        stored = await page.evaluate("Object.fromEntries(JSON.parse(localStorage.getItem('astronotes.v1') || 'null')?.notes.map(n => [n.title, n.body]) || [])") or {}
+        listed = await page.locator('#list li b').all_inner_texts()
+        record('Folder', 'Firefox, Safari, iPhone: no folder box; "Download .zip" gives every note as a .md file in a valid zip',
+               hidden and ok_zip and sorted(k[:-3] for k in zipped) == sorted(listed) and all(v for v in zipped.values()), f'{len(zipped)} files')
+        import tempfile, os
+        tmp = tempfile.mkdtemp()
+        for rel, text in {'Vault/Saturn.md': 'Rings.', 'Vault/Moons/Titan.md': 'Thick air.', 'Vault/.obsidian/app.md': 'skip me', 'Vault/notes.txt': 'not markdown'}.items():
+            os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True); open(os.path.join(tmp, rel), 'w').write(text)
+        await page.set_input_files('#impdir', os.path.join(tmp, 'Vault')); await page.wait_for_timeout(600)
+        titles = await page.locator('#list li b').all_inner_texts()
+        record('Folder', '"Import folder" brings in every .md file from a folder (works in every browser), skipping hidden ones',
+               'Saturn' in titles and 'Titan' in titles and 'app' not in titles and 'notes' not in titles, json.dumps(titles))
+        await ctx.close()
+        ctx, page, errors = await fresh(b, init="Object.defineProperty(window, 'showDirectoryPicker', { value: undefined }); navigator.brave = { isBrave: async () => true };")
+        record('Folder', 'Brave: says how to switch the folder feature on (brave://flags)', 'brave://flags' in await page.inner_text('#vaultbox'))
+        await ctx.close()
+
         # ---------- graph view (v2 milestone 5) ----------
         CV = '#v-graph canvas'
         async def settled(pg):
@@ -637,6 +759,8 @@ async def main():
         size, extra = gz(first), gz(panes)
         record('Performance', 'First load (HTML + app JS + CSS), gzipped, under 60 KB', size < 60_000 and len(first) == 5, f'{size/1024:.0f} KB in {len(first)} files')
         record('Performance', 'Pane layout code (wide screens only), gzipped, under 120 KB', 0 < extra < 120_000, f'{extra/1024:.0f} KB in {len(panes)} files')
+        va = gz([f for f in SHIPPED if f.name.startswith('vault-')])
+        record('Performance', 'Notes folder code (Chrome and Edge only), gzipped, under 5 KB', 0 < va < 5_000, f'{va/1024:.1f} KB')
         gr = gz([f for f in SHIPPED if f.name.startswith('graph-')])
         record('Performance', 'Graph code (fetched when the graph is first shown), gzipped, under 15 KB', 0 < gr < 15_000, f'{gr/1024:.1f} KB')
         ed = gz([f for f in SHIPPED if f.name.startswith('editor-')])

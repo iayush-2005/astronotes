@@ -38,6 +38,7 @@
 <main>
 <section id="v-notes" aria-label="Notes">
   <aside class="side">
+    <div class="syncbox" id="vaultbox" aria-live="polite" hidden></div>
     <div class="syncbox" id="syncbox" aria-live="polite"></div>
     <div class="row">
       <input id="q" type="search" placeholder="Search notes  ( / )" aria-label="Search notes" autocomplete="off">
@@ -49,10 +50,13 @@
     <div class="backup">
       <button class="btn sm" id="dl">Download backup</button>
       <button class="btn sm" id="copy">Copy JSON</button>
+      <button class="btn sm" id="zip" title="Every note as a .md file, in one .zip">Download .zip</button>
       <label class="btn sm" for="imp">Import</label>
       <input id="imp" type="file" accept=".json,.md,.txt" multiple hidden>
+      <label class="btn sm" for="impdir" title="Bring in every .md file from a folder, such as an Obsidian vault">Import folder</label>
+      <input id="impdir" type="file" webkitdirectory multiple hidden>
     </div>
-    <p class="hint">Saved in this browser only. Back up before clearing site data.</p>
+    <p class="hint" id="storehint">Saved in this browser only. Back up before clearing site data.</p>
     <p class="hint" id="storagewarn" style="color:var(--accent)" hidden>Browser storage is off: changes vanish when you close this tab. Download a backup before leaving.</p>
   </aside>
   <div id="pane"></div>

@@ -6,6 +6,8 @@ import { INK, MUTE, ACC, ICE, niceTicks, plot } from './lib/chart';
 import { createMarkdown, stripCode, tagsOf, linksOf } from './lib/markdown';
 import { rank, searchNotes, parseQuery } from './lib/search';
 import { createPalette, highlightIn } from './palette/palette';
+import { fileNameFor, uniquePath } from './lib/vault-sync';
+import { makeZip } from './lib/zip';
 
 /* ---------- helpers ---------- */
 // In the pane layout, a pane hidden behind another tab is taken out of the page, yet the app keeps
@@ -235,6 +237,7 @@ The Geminid meteor shower peaks around 13–14 December each year. Best after mi
 function save() {
   const ok = store.set(KEY, { version: 1, notes });
   if (ok) scheduleSync();
+  if (vault && !vaultApplying) vault.soon();         // and into the notes folder, if one is open
   $('#storagewarn').hidden = ok;
   if (!ok) toast('Not saved: browser storage is off here, so changes vanish when you close the tab. Use Download backup.');
   return ok;
@@ -432,16 +435,31 @@ addEventListener('storage', e => {
 
 /* backup */
 const backupJSON = () => JSON.stringify({ app: 'AstroNotes', version: 1, exported: new Date().toISOString(), notes }, null, 2);
-$('#dl').addEventListener('click', () => {
+function download(blob, name) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([backupJSON()], { type: 'application/json' }));
-  a.download = 'astronotes-backup.json'; document.body.appendChild(a); a.click(); a.remove();
+  a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+}
+$('#dl').addEventListener('click', () => {
+  download(new Blob([backupJSON()], { type: 'application/json' }), 'astronotes-backup.json');
   toast('Download started. If nothing happens, this preview blocks downloads: use Copy JSON.');
 });
+// Every note as a .md file (the same names a notes folder would use), in one .zip. Works everywhere.
+$('#zip').addEventListener('click', () => {
+  const vstate = store.get(VSTATE, {}), taken = new Set();
+  const files = notes.map(n => {
+    const known = vstate[n.id] && vstate[n.id].path;
+    const path = known && !taken.has(known.toLowerCase()) ? known : uniquePath('', fileNameFor(n.title), taken);
+    taken.add(path.toLowerCase());
+    return { path, text: n.body, date: new Date(n.updated) };
+  });
+  download(new Blob([makeZip(files)], { type: 'application/zip' }), 'astronotes-notes.zip');
+  toast(`Download started: ${files.length} note${files.length === 1 ? '' : 's'} as .md files in a .zip.`);
+});
 $('#copy').addEventListener('click', () => navigator.clipboard.writeText(backupJSON()).then(() => toast('All notes copied as JSON.'), () => toast('Copy was blocked. Try Download backup.')));
-$('#imp').addEventListener('change', async e => {
+async function importFiles(list) {
   let added = 0, updated = 0;
-  for (const f of e.target.files) {
+  for (const f of list) {
     const text = await f.text();
     if (/\.json$/i.test(f.name)) {
       let data; try { data = JSON.parse(text); } catch (err) { toast(`${f.name} is not valid JSON.`); continue; }
@@ -451,10 +469,18 @@ $('#imp').addEventListener('change', async e => {
         if (cur) { if ((n.updated || 0) > cur.updated) { Object.assign(cur, n); updated++; } }
         else { notes.push({ id: String(n.id || uid()), title: uniqueTitle(n.title), body: n.body, updated: +n.updated || Date.now() }); added++; }
       }
-    } else { notes.push({ id: uid(), title: uniqueTitle(f.name.replace(/\.(md|txt)$/i, '')), body: text, updated: Date.now() }); added++; }
+    } else { notes.push({ id: uid(), title: uniqueTitle(f.name.replace(/\.(md|txt)$/i, '')), body: text, updated: f.lastModified || Date.now() }); added++; }
   }
-  e.target.value = ''; save(); renderSide(); renderPane();
+  save(); renderSide(); renderPane();
   toast(`Imported ${added} new note${added === 1 ? '' : 's'}${updated ? `, updated ${updated}` : ''}.`);
+}
+$('#imp').addEventListener('change', async e => { await importFiles([...e.target.files]); e.target.value = ''; });
+// A whole folder (an Obsidian vault, say): every .md file, skipping hidden folders like .obsidian and .trash.
+$('#impdir').addEventListener('change', async e => {
+  const md = [...e.target.files].filter(f => /\.md$/i.test(f.name) && !(f.webkitRelativePath || f.name).split('/').some(p => p.startsWith('.')) && f.size <= 2_000_000);
+  e.target.value = '';
+  if (!md.length) return toast('No .md files found in that folder.');
+  await importFiles(md);
 });
 
 /* ---------- Google Drive sync ---------- */
@@ -806,6 +832,76 @@ function loop(t) {
   requestAnimationFrame(loop);
 }
 
+/* ---------- notes folder: each note as a .md file (Chrome, Edge, Opera, Chrome on Android) ---------- */
+const VSTATE = 'astronotes.vault.state';
+const canFolder = typeof window.showDirectoryPicker === 'function' && window.self === window.top;
+let vault = null, vaultMod = null, vaultApplying = false, vaultView = { state: 'off' };
+const loadVault = () => vaultMod ??= import('./vault/vault').catch(err => { vaultMod = null; throw err; });
+const vaultHooks = () => ({
+  getNotes: () => notes.map(n => ({ ...n })),
+  setNotes(next, info) {
+    const cur = notes.find(n => n.id === sel), incoming = next.find(n => n.id === sel);
+    // The note being edited was changed in the folder: keep that version as a copy, so saving the
+    // edit can't silently replace it.
+    if (editing && cur && incoming && incoming.body !== cur.body) {
+      next.push({ id: uid(), title: uniqueTitle(cur.title + ' (conflict copy)'), body: incoming.body, updated: incoming.updated });
+      Object.assign(incoming, { body: cur.body, updated: cur.updated });
+      toast(`“${cur.title}” changed in the folder while you were editing. That version is kept as “${cur.title} (conflict copy)”.`);
+    }
+    if (info.removed.length) { info.removed.forEach(id => { tombs[id] = Date.now(); }); saveTombs(); }
+    notes = next;
+    vaultApplying = true; save(); vaultApplying = false;
+    if (!notes.some(n => n.id === sel)) { sel = (notes[0] || {}).id; editing = null; }
+    renderSide(); if (!editing) renderPane();
+    const parts = [];
+    if (info.added) parts.push(`${info.added} new`);
+    if (info.updated) parts.push(`${info.updated} changed`);
+    if (info.removed.length) parts.push(`${info.removed.length} removed`);
+    if (info.first) toast(`Using the folder “${vault.folder}”: ${notes.length} note${notes.length === 1 ? '' : 's'}, each saved as a .md file.`);
+    else if (parts.length) toast(`From the folder: ${parts.join(', ')}.`);
+    for (const c of info.conflicts) toast(`“${c.title}” changed both here and in the folder. Both kept: the other version is “${c.copy}”.`);
+  },
+  onStatus(s) { vaultView = s; renderVault(); },
+  newId: uid,
+  loadState: () => store.get(VSTATE, {}),
+  saveState: s => s ? store.set(VSTATE, s) : store.del(VSTATE),
+});
+function renderVault() {
+  const box = $('#vaultbox'), s = vaultView, name = esc(s.folder || '');
+  const brave = !canFolder && !!navigator.brave;
+  box.hidden = !canFolder && !brave;
+  let html;
+  if (brave) html = `<div class="st"><i></i><b>Notes folder</b></div><small>To keep notes as .md files in a folder, open <code>brave://flags</code>, turn on “File System Access API” and restart Brave.</small>`;
+  else {
+    const at = s.at ? new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+    const views = {
+      off: ['', 'Notes folder: off', `<small>Notes are kept in this browser. Open a folder to also keep each note as a .md file you can edit in Zed, Obsidian or any editor.</small><div class="acts"><button class="btn sm" data-vault="open">Open a folder…</button></div>`],
+      working: ['busy', `Folder: ${name}`, `<small>Saving…</small>`],
+      ready: ['ok', `Folder: ${name}`, `<small>Saved${at ? ' at ' + at : ''}${s.detail ? ' · ' + esc(s.detail) : ''}</small><div class="acts"><button class="btn sm ghost" data-vault="close">Close folder</button></div>`],
+      'needs-permission': ['warn', `Folder: ${name}`, `<small>The browser needs your permission again to use this folder.</small><div class="acts"><button class="btn sm" data-vault="reconnect">Reconnect</button><button class="btn sm ghost" data-vault="close">Close folder</button></div>`],
+      error: ['warn', `Folder: ${name}`, `<small>Couldn't save to the folder: ${esc(s.detail || 'unknown problem')}. Notes are still saved in this browser.</small><div class="acts"><button class="btn sm" data-vault="retry">Try again</button><button class="btn sm ghost" data-vault="close">Close folder</button></div>`],
+    };
+    const [cls, title, extra] = views[s.state];
+    html = `<div class="st ${cls}"><i></i><b>${title}</b></div>${extra}`;
+  }
+  if (box.innerHTML !== html) box.innerHTML = html;        // unchanged: don't make screen readers repeat it
+  $('#storehint').textContent = s.state === 'off' ? 'Saved in this browser only. Back up before clearing site data.' : `Saved in this browser and as .md files in “${s.folder}”.`;
+}
+async function vaultAction(act) {
+  try {
+    const m = await loadVault();
+    if (!vault) vault = new m.Vault(vaultHooks());
+    if (act === 'open') await vault.open();
+    else if (act === 'reconnect') await vault.reconnect();
+    else if (act === 'retry' || act === 'check') await vault.sync();
+    else if (act === 'close') { await vault.close(); toast('Folder closed. Your notes stay in this browser, and the files stay in the folder.'); }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;          // the folder picker was cancelled
+    toast(`Could not use that folder: ${err && err.message ? err.message : err}`);
+  }
+}
+$('#vaultbox').addEventListener('click', e => { const b = e.target.closest('[data-vault]'); if (b) vaultAction(b.dataset.vault); });
+
 /* ---------- graph view (loaded the first time it is shown) ---------- */
 let graphView = null, graphMod = null;
 const loadGraph = () => graphMod ??= import('./graph/graph').catch(err => { graphMod = null; throw err; });
@@ -860,6 +956,12 @@ function commands() {
     { label: 'Orbits: jump to today', run: () => { goView('orbits'); sim.jd = jdNow(); refreshInfo(true); } },
     ...PL.map(p => ({ label: `Orbits: select ${p.n}`, run: () => { goView('orbits'); pickPlanet(p.i); } })),
     { label: 'Reset the pane layout', when: () => dock, run: () => $('#resetlayout').click() },
+    { label: 'Open a notes folder (each note as a .md file)…', when: () => canFolder && vaultView.state === 'off', run: () => vaultAction('open') },
+    { label: 'Reconnect the notes folder', when: () => vaultView.state === 'needs-permission', run: () => vaultAction('reconnect') },
+    { label: 'Check the notes folder for changes', when: () => vaultView.state === 'ready' || vaultView.state === 'error', run: () => vaultAction('check') },
+    { label: 'Close the notes folder', when: () => vaultView.state !== 'off', run: () => vaultAction('close') },
+    { label: 'Download all notes as .md files (.zip)', run: () => $('#zip').click() },
+    { label: 'Import a folder of .md files…', run: () => $('#impdir').click() },
     { label: 'Download a backup of all notes', run: () => $('#dl').click() },
     { label: 'Copy all notes as JSON', run: () => $('#copy').click() },
     { label: 'Import notes (JSON or Markdown files)…', run: () => $('#imp').click() },
@@ -916,6 +1018,9 @@ $('#palbtn kbd').textContent = keyName('Ctrl+O').replace('+', ' ');
   else renderPane();
   route();
   initGoogle();
+  renderVault();
+  // Reopen the notes folder used last time (the browser may ask for permission again: Reconnect).
+  if (canFolder) loadVault().then(m => { if (!vault) vault = new m.Vault(vaultHooks()); return vault.restore(); }).catch(() => {});
   // Wide screens: fetch the editor code once the page is idle, so Edit opens it instantly.
   // Phones fetch it the first time a note is edited.
   if (matchMedia('(min-width: 900px)').matches) { const pre = () => loadEditor().catch(() => {}); window.requestIdleCallback ? requestIdleCallback(pre, { timeout: 4000 }) : setTimeout(pre, 1500); }

@@ -1,7 +1,7 @@
 {
   "name": "astronotes",
   "private": true,
-  "version": "2.0.0-m5",
+  "version": "2.0.0-m6",
   "type": "module",
   "description": "Personal astronomy notebook: linked Markdown notes, orbit model, live space data.",
   "license": "MIT",

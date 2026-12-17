@@ -10,6 +10,9 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 | `src/main.ts`, `src/app.js` | App entry and the app itself (notes, orbit model, ISS tracker, charts, sync UI) |
 | `src/lib/*.ts` | Typed modules: `engine` (JS twin of the Rust engine), `markdown`, `chart`, `util`, `layout-state` (pane list, default arrangement, saved-layout check), with tests |
 | `src/layout/` | Pane layout for wide screens (Dockview): `dock.ts` builds the panes, `dock.css` styles them |
+| `src/nasa/` | Sky today (picture of the day) and Asteroids panes (loaded when first shown) |
+| `src/lib/nasa-data.ts` | Checks and cleans everything NASA returns; used by the app and the Worker; with tests |
+| `worker/` | Cloudflare Worker that holds the NASA key, answers only this site and caches NASA's answers; tests in `worker/src/index.test.ts` |
 | `src/vault/vault.ts` | Notes folder: picks the folder, remembers it, reads and writes `.md` files, `.trash` (Chrome, Edge, Opera, Chrome on Android) |
 | `src/lib/vault-sync.ts` | Keeps notes and the folder in step (edits either side, renames, deletions, conflicts), with tests |
 | `src/lib/zip.ts` | Minimal .zip writer for "Download .zip" |
@@ -26,8 +29,8 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 | `engine/` | Rust crate: Kepler solver and planet positions, exported to JS with `wasm-bindgen` |
 | `engine/examples/dump.rs` | Prints positions for one date, handy for checking Rust against JS |
 | `qa/engine_fixture.txt` | Rust output for fixed dates; the TypeScript engine must match it to 1e-9 AU |
-| `.github/workflows/deploy.yml` | Type check, licence check, unit tests, Vite build, 135 browser checks, Rust tests, WebAssembly build, publish `dist/` to GitHub Pages |
-| `qa/qa_suite.py` | 135 browser checks: functional, XSS, resilience, sync (fake Google + Drive), pane layout, editor, palette, graph, notes folder, accessibility (axe), responsive, performance |
+| `.github/workflows/deploy.yml` | Type check, licence check, unit tests, Vite build, 155 browser checks, Rust tests, WebAssembly build, publish `dist/` to GitHub Pages |
+| `qa/qa_suite.py` | 155 browser checks: functional, XSS, resilience, sync (fake Google + Drive), pane layout, editor, palette, graph, notes folder, NASA, accessibility (axe), responsive, performance |
 | `qa/sync_core.test.js` | 13 unit tests for the sync merge (`node --test`) |
 | `qa/accuracy/` | Accuracy validation against ERFA and Astronomy Engine, plus the learned-correction experiment |
 
@@ -50,6 +53,25 @@ A personal astronomy notebook: linked Markdown notes, an animated solar-system m
 
 **Notes folder (v2):** in Chrome, Edge, Opera (and Chrome on Android), **Open a folder…** in the Files pane keeps every note as a `.md` file in a folder you choose, named after the note; subfolders work. Edit the files in Zed, Obsidian or any editor and AstroNotes picks the changes up within a few seconds; edit in AstroNotes and the file is rewritten. A note changed in both places keeps both versions ("conflict copy"); deleting a note moves its file to `.trash` in the folder. After a browser restart, **Reconnect** may be needed once (the browser asks for permission again). Firefox and Safari (and every browser on iPhone) don't allow this; there, and everywhere, **Download .zip** saves all notes as `.md` files and **Import folder** brings a folder of `.md` files in. In Brave, turn on "File System Access API" in `brave://flags` first.
 
+**NASA (v2):** **Sky today** shows NASA's Astronomy Picture of the Day (browse any day back to 16 June 1995); **Asteroids** lists the week's near-Earth close approaches, closest first, with a chart and the potentially hazardous ones flagged. Both can be saved to notes. They work at once with NASA's shared demo key (30 requests an hour, 50 a day per address); answers are kept in the browser for a while. For your own key, set up the Worker below.
+
+### NASA data: your own key, through a Cloudflare Worker (free)
+
+The key must never be in the website (anyone can read the site's code), so a tiny Cloudflare Worker holds it: the site asks the Worker, the Worker asks NASA. It only answers this site, and caches NASA's answers.
+
+1. Get a key at https://api.nasa.gov ("Generate API Key"); it arrives by email.
+2. Make a free Cloudflare account at https://dash.cloudflare.com/sign-up and choose a workers.dev subdomain.
+3. In this folder:
+   ```bash
+   cd worker && npx wrangler login && cd ..   # once: opens the browser to allow wrangler
+   make worker-key                            # paste the NASA key when asked (stored on Cloudflare only)
+   make worker-deploy                         # prints the address, e.g. https://astronotes-api.<you>.workers.dev
+   curl https://astronotes-api.<you>.workers.dev/health   # {"ok":true,...,"nasaKey":"own key"}
+   ```
+4. Put that address in `public/config.js` as `nasaApi: 'https://astronotes-api.<you>.workers.dev'`, then `make pr`.
+
+If the site moves to another address, add it to `ALLOWED_ORIGINS` in `worker/wrangler.jsonc` and run `make worker-deploy` again.
+
 Notes are stored in your browser's `localStorage`. Back them up before clearing site data.
 
 ## Deploy (free, GitHub Pages)
@@ -69,7 +91,7 @@ sudo apt install -y nodejs npm   # one time; needs Node 22.12 or newer (check: n
 gh auth login               # one time: connect GitHub
 zed .                       # open the project; Alt+Shift+T lists the tasks in .zed/tasks.json
 make dev                    # dev server with hot reload at http://localhost:8000
-make check                  # type check + licences + Rust/TS/sync tests + 135 browser checks
+make check                  # type check + licences + Rust/TS/sync tests + 155 browser checks
 make pr MSG="message"       # test, push your branch, open a pull request, watch the checks
 ```
 
@@ -90,8 +112,8 @@ The engine exports five functions: `positions(jd)`, `positions3(jd)`, `orbit_pat
 ```bash
 make typecheck    # TypeScript, strict mode
 make licenses     # every shipped package must be MIT/BSD/Apache/ISC-style
-make test         # 5 Rust tests, Rust↔TS parity, 86 TypeScript tests (engine, markdown, XSS, layout, editor, search, graph, folder, zip), 13 sync tests
-make qa           # builds dist/ and runs the 135 browser checks against it (incl. panes, editor, palette, graph and notes folder)
+make test         # 5 Rust tests, Rust↔TS parity, 112 TypeScript tests (engine, markdown, XSS, layout, editor, search, graph, folder, zip, NASA data, Worker), 13 sync tests
+make qa           # builds dist/ and runs the 155 browser checks against it (incl. panes, editor, palette, graph, notes folder and NASA)
 ```
 
 See `qa/accuracy/README.md` to re-run the accuracy validation.
@@ -103,8 +125,8 @@ See `qa/accuracy/README.md` to re-run the accuracy validation.
 3. **Editor** — CodeMirror 6 with live preview (MIT). *(done)*
 4. **Navigation** — quick switcher, command palette, full-text search. *(done)*
 5. **Graph view** of linked notes. *(done)*
-6. **Vault folder** — notes as real `.md` files on disk (File System Access API). *(this milestone)*
-7. **Astro tools as panes**, NASA data through a Cloudflare Worker that holds the key.
+6. **Vault folder** — notes as real `.md` files on disk (File System Access API). *(done)*
+7. **Astro tools as panes**, NASA data through a Cloudflare Worker that holds the key. *(this milestone)*
 8. **Release v2.0.**
 
 Libraries are added through npm only, so the licence check covers them. Code from copyleft (GPL/AGPL) projects is never copied in.

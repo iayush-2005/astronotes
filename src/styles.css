@@ -16,6 +16,14 @@ header.top{display:flex;align-items:center;gap:12px 20px;padding:10px clamp(12px
 nav.tabs{display:flex;gap:4px;flex-wrap:wrap}
 nav.tabs a{padding:8px 16px;border-radius:999px;color:var(--mute);text-decoration:none;min-height:44px;display:inline-flex;align-items:center;font-weight:500}
 nav.tabs a[aria-current=page]{background:var(--panel2);color:var(--ink)}
+/* Phones: brand and Search on the first row; the section links on one row below, scrolling sideways if needed. */
+@media (max-width:640px){
+  header.top{gap:8px 12px}
+  header.top .ver{display:none}
+  nav.tabs{order:3;flex:1 0 100%;min-width:0;max-width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  nav.tabs::-webkit-scrollbar{display:none}
+  nav.tabs a{padding:8px 12px;flex:none}
+}
 .ver{color:var(--mute);font-size:13px}
 #palbtn{margin-left:auto}
 /* Sections adapt to the width they are given: the page in single-view mode, a pane in the pane layout. */
@@ -48,7 +56,8 @@ ul.list{list-style:none;margin:0;padding:0;overflow:auto;flex:1;display:flex;fle
 .md code{font-family:'IBM Plex Mono',monospace;font-size:.88em;background:var(--panel2);padding:1px 5px;border-radius:5px}
 .md pre{background:var(--panel);border:1px solid var(--line);padding:14px;border-radius:10px;overflow-x:auto}.md pre code{background:none;padding:0}
 .md blockquote{margin:1em 0;padding:4px 16px;border-left:3px solid var(--ice);color:var(--mute)}
-.tablewrap{overflow-x:auto}.md table{border-collapse:collapse;width:100%;font-size:15px}.md th,.md td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left}.md th{color:var(--mute);font-weight:500}
+.md img{max-width:100%;height:auto;border-radius:10px;display:block;margin:8px 0}
+.tablewrap{overflow-x:auto;position:relative}.md table{border-collapse:collapse;width:100%;font-size:15px}.md th,.md td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left}.md th{color:var(--mute);font-weight:500}
 .md hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 a.wl{color:var(--ice);text-decoration:none;border-bottom:1px dashed}a.wl.missing{color:var(--accent)}
 a.tag{color:var(--accent);text-decoration:none;font-size:.92em}

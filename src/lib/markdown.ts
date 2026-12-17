@@ -23,6 +23,7 @@ export function createMarkdown(opts: MarkdownOptions) {
     s = s.replace(/\$([^$\n]+)\$/g, (_m, c) => K(mathHTML(c, false)));
     s = esc(s);
     s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, t, a) => K(`<a href="#" class="wl${opts.noteExists(unesc(t)) ? '' : ' missing'}" data-note="${t}">${a || t}</a>`));
+    s = s.replace(/!\[([^\]]*)\]\((https:\/\/[^)\s"]+)\)/g, (_m, t, u: string) => K(`<img src="${u}" alt="${t}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`));
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|#[\w-]+)\)/g, (_m, t, u: string) => K(u[0] === '#' ? `<a href="${u}">${t}</a>` : `<a href="${u}" target="_blank" rel="noopener">${t}</a>`));
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>');
     s = s.replace(/(^|\s)#([a-z][\w-]*)/gi, (_m, p, t: string) => p + K(`<a href="#" class="tag" data-tag="${t.toLowerCase()}">#${t}</a>`));

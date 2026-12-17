@@ -11,6 +11,8 @@ checked automatically by `npm run licenses` on every pull request.
 | [IBM Plex Sans / Mono](https://github.com/IBM/plex), [Sora](https://github.com/sora-xor/sora-font) | Fonts | SIL Open Font License 1.1 | Google Fonts |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) | Rust ↔ JavaScript bridge | MIT / Apache-2.0 | Rust crate, compiled into pkg/ |
 | JPL "Keplerian Elements for Approximate Positions of the Major Planets" | Orbital elements | Public domain (NASA/JPL) | Numbers in engine/src/lib.rs and src/lib/engine.ts |
+| NASA APIs: [APOD](https://api.nasa.gov) and [NeoWs](https://api.nasa.gov) (JPL close-approach data) | Sky today and Asteroids panes | US government data, public domain; individual APOD images may carry the photographer's copyright, which the pane shows | Fetched at run time, through the Worker or with NASA's demo key |
+| [Wrangler](https://developers.cloudflare.com/workers/wrangler/) | Building and deploying the NASA Worker (not shipped to the site) | MIT / Apache-2.0 | npm, in `worker/` only |
 | [Vite](https://vite.dev), [TypeScript](https://www.typescriptlang.org), [Vitest](https://vitest.dev) | Build and test tools (not shipped) | MIT / Apache-2.0 | npm devDependencies |
 
 The live-preview layer (`src/editor/live-preview.ts`) is our own, built on CodeMirror's syntax tree; `codemirror-markdown-hybrid` was considered and not used (it ships Mermaid, a second KaTeX and five language packs, 24 MB).

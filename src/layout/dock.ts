@@ -155,7 +155,7 @@ export function mountDock(root: HTMLElement, hooks: DockHooks): DockController {
       else if (id === 'note') add(id, { referencePanel: anchor.id, direction: 'right' });
       else if (id === 'graph') add(id, { referencePanel: anchor.id, direction: 'within' });
       else {
-        const sibling = api.getPanel(id === 'orbits' ? 'live' : 'orbits');
+        const sibling = (['orbits', 'live', 'sky', 'asteroids'] as const).filter(x => x !== id).map(x => api.getPanel(x)).find(Boolean);
         add(id, sibling ? { referencePanel: sibling.id, direction: 'within' } : { referencePanel: anchor.id, direction: 'right' });
       }
       panel = api.getPanel(id);

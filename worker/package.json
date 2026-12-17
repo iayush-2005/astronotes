@@ -1,0 +1,14 @@
+{
+  "name": "astronotes-api",
+  "private": true,
+  "license": "MIT",
+  "description": "Cloudflare Worker that holds the NASA key for AstroNotes",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "check": "wrangler deploy --dry-run --outdir .wrangler-check",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.175.0"
+  }
+}

@@ -11,8 +11,9 @@ describe('default arrangement', () => {
     expect(steps.map(s => s.id).sort()).toEqual([...PANE_IDS].sort());
     steps.forEach((s, i) => { if (s.ref) expect(steps.slice(0, i).map(x => x.id)).toContain(s.ref); });
   });
-  test('Files sits left of the note; Live data shares the Orbits group', () => {
+  test('Files sits left of the note; Graph shares the Note group; Live data shares the Orbits group', () => {
     const steps = defaultLayout(1400);
+    expect(steps.find(s => s.id === 'graph')).toMatchObject({ ref: 'note', direction: 'within', inactive: true });
     expect(steps.find(s => s.id === 'files')).toMatchObject({ ref: 'note', direction: 'left' });
     expect(steps.find(s => s.id === 'live')).toMatchObject({ ref: 'orbits', direction: 'within' });
   });

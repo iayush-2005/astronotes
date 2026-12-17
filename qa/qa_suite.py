@@ -328,7 +328,7 @@ async def main():
         # ---------- accessibility + responsive ----------
         for (w, h, tag) in [(1400, 900, 'desktop'), (390, 844, 'phone')]:
             ctx, page, errors = await fresh(b, w, h)
-            for view in ['notes', 'orbits', 'live']:
+            for view in ['notes', 'orbits', 'live', 'graph']:
                 await page.evaluate(f"location.hash = '#{view}'"); await page.wait_for_timeout(900)
                 await page.add_script_tag(content=AXE)
                 v = await page.evaluate("axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes[0].target.join(' ') })))")
@@ -339,12 +339,12 @@ async def main():
             await ctx.close()
         # ---------- pane layout (v2 milestone 2) ----------
         GROUPS = "[...document.querySelectorAll('.dv-groupview')].map(g => [...g.querySelectorAll('.dv-tab')].map(t => t.dataset.tabPanelId))"
-        DEFAULT = [['files'], ['note'], ['orbits', 'live']]
-        SPLIT = [['files'], ['note'], ['orbits'], ['live']]
+        DEFAULT = [['files'], ['note', 'graph'], ['orbits', 'live']]
+        SPLIT = [['files'], ['note', 'graph'], ['orbits'], ['live']]
         ctx, page, errors = await fresh(b)
         reqs = []; page.on('request', lambda r: reqs.append(r.url))
         g = await page.evaluate(GROUPS)
-        record('Layout', 'Wide screen opens in panes: Files | Note | Orbits with Live data behind it', g == DEFAULT, json.dumps(g))
+        record('Layout', 'Wide screen opens in panes: Files | Note (Graph behind) | Orbits (Live data behind)', g == DEFAULT, json.dumps(g))
         live = page.locator('.dv-tab[data-tab-panel-id=live]'); bb = await page.locator('.pane-host[data-pane=orbits]').bounding_box()
         await live.hover(); await page.mouse.down()
         await page.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.6, steps=8)
@@ -467,6 +467,86 @@ async def main():
         record('Responsive', 'No sideways scrolling, editor, phone', over <= 0, f'{over}px overflow')
         await ctx.close()
 
+        # ---------- graph view (v2 milestone 5) ----------
+        CV = '#v-graph canvas'
+        async def settled(pg):
+            await pg.wait_for_function("(c => !!c && c.dataset.running === 'false' && !!c.dataset.layout)(document.querySelector('#v-graph canvas'))", timeout=10000)
+            return json.loads(await pg.get_attribute(CV, 'data-layout'))
+        async def spot(pg, lay, label):
+            box = await pg.locator(CV).bounding_box(); n = next(n for n in lay if n['label'] == label)
+            return box['x'] + n['x'], box['y'] + n['y']
+        GA = lambda name: page.get_attribute(CV, name)
+        ctx, page, errors = await fresh(b)
+        early = await page.evaluate("performance.getEntriesByType('resource').some(e => e.name.includes('/assets/graph-'))")
+        await page.click('.dv-tab[data-tab-panel-id=graph]'); lay = await settled(page)
+        notes_shown = sorted(n['label'] for n in lay if n['kind'] == 'note')
+        listed = sorted(await page.locator('#list li b').all_inner_texts())
+        missing = [n['label'] for n in lay if n['kind'] == 'missing']
+        record('Graph', 'The Graph tab draws every note as a dot and every [[link]] as a line (code loaded only now)',
+               not early and notes_shown == listed and await GA('data-links') == '6' and missing == ['Moon phases'], f"{await GA('data-nodes')} dots, {await GA('data-links')} lines, missing={missing}")
+        x, y = await spot(page, lay, 'Planets'); await page.mouse.move(x, y); await page.wait_for_timeout(150)
+        tip = await page.inner_text('#v-graph .graph-tip')
+        await page.mouse.click(x, y); await page.wait_for_timeout(400)
+        record('Graph', 'Hovering a dot names it; clicking it opens that note', 'Planets' in tip and await page.inner_text('#pane h1') == 'Planets', tip)
+        await page.click('.dv-tab[data-tab-panel-id=graph]'); lay = await settled(page)
+        x, y = await spot(page, lay, 'Moon phases'); await page.mouse.click(x, y); await page.wait_for_timeout(500)
+        created = await page.input_value('#title') == 'Moon phases'
+        await fill_body(page, 'Phases depend on where the Moon is, see [[Planets]].'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        await page.click('.dv-tab[data-tab-panel-id=graph]'); lay = await settled(page)
+        record('Graph', 'Clicking a not-yet-written note creates it; the graph updates with the new note and link',
+               created and await GA('data-links') == '7' and next(n['kind'] for n in lay if n['label'] == 'Moon phases') == 'note')
+        box = await page.locator(CV).bounding_box()
+        z0 = float(await GA('data-zoom')); await page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); await page.mouse.wheel(0, -500); await page.wait_for_timeout(200)
+        z1 = float(await GA('data-zoom'))
+        lay0 = json.loads(await GA('data-layout'))
+        await page.mouse.move(box['x'] + 12, box['y'] + 12); await page.mouse.down(); await page.mouse.move(box['x'] + 92, box['y'] + 52, steps=6); await page.mouse.up(); await page.wait_for_timeout(200)
+        lay1 = json.loads(await GA('data-layout'))
+        dx, dy = lay1[0]['x'] - lay0[0]['x'], lay1[0]['y'] - lay0[0]['y']
+        record('Graph', 'Scrolling zooms in; dragging the background pans', z1 > z0 * 1.2 and abs(dx - 80) <= 2 and abs(dy - 40) <= 2, f'zoom {z0:.2f}->{z1:.2f}, pan {dx},{dy}')
+        await page.click('[data-zoom=fit]'); lay = await settled(page)
+        x, y = await spot(page, lay, 'ISS')
+        await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 70, y + 30, steps=8)
+        await page.mouse.up(); lay2 = await settled(page)
+        nx, _ = await spot(page, lay2, 'ISS')
+        record('Graph', 'A dot can be dragged to a new place, and dragging it does not open the note', nx - x > 25 and await page.locator('.dv-tab.dv-active-tab[data-tab-panel-id=graph]').count() == 1, f'moved {nx - x:.0f}px')
+        n0 = int(await GA('data-nodes'))
+        await page.click('[data-opt=tags]'); await settled(page); n_tags = int(await GA('data-nodes'))
+        await page.click('[data-opt=tags]'); await page.click('[data-opt=orphans]'); await settled(page); n_link = int(await GA('data-nodes'))
+        await page.click('[data-opt=orphans]'); await page.click('[data-opt=local]'); lay = await settled(page)
+        local = sorted(n['label'] for n in lay)
+        await page.reload(); await page.click('.dv-tab[data-tab-panel-id=graph]'); await settled(page)
+        kept = await page.get_attribute('[data-opt=local]', 'aria-pressed') == 'true'
+        await page.click('[data-opt=local]'); await settled(page)
+        record('Graph', 'Options: Tags add tag dots; Unlinked notes can be hidden; This note only narrows to the open note; choices are remembered',
+               n_tags > n0 and n_link < n0 and 'Moon phases' in local and 'ISS' not in local and kept, f'{n0} / tags {n_tags} / linked only {n_link} / local {local}')
+        await page.click('#v-graph details summary')
+        rows = await page.locator('#v-graph .graph-list li').count()
+        await page.click("#v-graph .graph-list li button.linkish:text-is(\"Kepler's laws\")"); await page.wait_for_timeout(400)
+        record('Graph', 'The same links as a list for keyboard and screen readers; its buttons open notes', rows == len(listed) + 1 and await page.inner_text('#pane h1') == "Kepler's laws", f'{rows} rows')
+        await page.click('.dv-tab[data-tab-panel-id=graph]'); await settled(page)
+        await page.focus(CV); await page.keyboard.press('0'); z0 = float(await GA('data-zoom'))
+        await page.keyboard.press('+'); z1 = float(await GA('data-zoom')); await page.keyboard.press('0'); z2 = float(await GA('data-zoom'))
+        record('Graph', 'Keyboard: + zooms in and 0 fits the graph again', z1 > z0 and abs(z2 - z0) < 0.01, f'{z0:.2f} {z1:.2f} {z2:.2f}')
+        canvas = await page.query_selector(CV)          # keep hold of it: a hidden tab is taken out of the page
+        await page.click('[data-opt=tags]'); await page.click('.dv-tab[data-tab-panel-id=note]'); await page.wait_for_timeout(300)
+        record('Graph', 'The graph stops animating while its tab is hidden', await canvas.get_attribute('data-running') == 'false')
+        await page.click('.dv-tab[data-tab-panel-id=graph]'); await page.click('[data-opt=tags]')
+        await page.keyboard.press('Control+o'); await page.keyboard.type('<img src=x onerror="window.__xss=31">'); await page.keyboard.press('Shift+Enter')
+        await fill_body(page, '[[<b>bold</b>]] [[<svg onload="window.__xss=32">]]'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        await page.keyboard.press('Control+g'); await settled(page)
+        bad = await page.locator('#v-graph .graph-list img, #v-graph .graph-list b, #v-graph .graph-list svg').count()
+        record('Security', 'XSS: hostile note titles and links in the graph and its list stay text', bad == 0 and not await page.evaluate('window.__xss'), f'injected={bad}')
+        record('Graph', 'No script errors in the graph', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+
+        ctx, page, errors = await fresh(b, 390, 844)
+        await page.click('nav.tabs a[data-view=graph]'); lay = await settled(page)
+        box = await page.locator(CV).bounding_box()
+        x, y = await spot(page, lay, 'Planets'); await page.mouse.click(x, y); await page.wait_for_timeout(400)
+        record('Graph', 'Phones: Graph in the header shows the graph; tapping a dot opens the note',
+               box['width'] > 300 and box['height'] > 300 and await page.is_visible('#v-notes') and await page.inner_text('#pane h1') == 'Planets' and not errors, f"{box['width']:.0f}x{box['height']:.0f}")
+        await ctx.close()
+
         # ---------- quick switcher, commands, search (v2 milestone 4) ----------
         OPTS = "[...document.querySelectorAll('.pal-list [role=option] .pal-label')].map(e => e.textContent)"
         OPEN = "document.querySelector('dialog.palette').open"
@@ -557,6 +637,8 @@ async def main():
         size, extra = gz(first), gz(panes)
         record('Performance', 'First load (HTML + app JS + CSS), gzipped, under 60 KB', size < 60_000 and len(first) == 5, f'{size/1024:.0f} KB in {len(first)} files')
         record('Performance', 'Pane layout code (wide screens only), gzipped, under 120 KB', 0 < extra < 120_000, f'{extra/1024:.0f} KB in {len(panes)} files')
+        gr = gz([f for f in SHIPPED if f.name.startswith('graph-')])
+        record('Performance', 'Graph code (fetched when the graph is first shown), gzipped, under 15 KB', 0 < gr < 15_000, f'{gr/1024:.1f} KB')
         ed = gz([f for f in SHIPPED if f.name.startswith('editor-')])
         record('Performance', 'Editor code (fetched for editing), gzipped, under 130 KB', 0 < ed < 130_000, f'{ed/1024:.0f} KB')
         await ctx.close(); await b.close()

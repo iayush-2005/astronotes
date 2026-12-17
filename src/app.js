@@ -272,6 +272,7 @@ function renderSide() {
   $('#list').innerHTML = v.length ? v.map(n => `<li><button data-id="${esc(n.id)}" aria-current="${n.id === sel}"><b>${esc(n.title)}</b><small>${esc(ago(n.updated))} · ${esc(stripCode(n.body).replace(/[#*>`\[\]{}$|-]/g, ' ').replace(/\s+/g, ' ').slice(0, 70))}</small></button></li>`).join('')
     : `<li class="hint" style="padding:8px 12px">No notes match.</li>`;
   $('#samplehint').hidden = !notes.some(n => n.sample);
+  if (graphView) graphView.refresh();        // notes or the open note changed: update the graph
 }
 function select(id) {
   if (editing && id !== sel) leaveEdit();   // switching notes keeps the edit (saved), as in Obsidian
@@ -728,11 +729,12 @@ $('#copycode').addEventListener('click', () => navigator.clipboard.writeText($('
 // Narrow screens show one section at a time, chosen by the address (#notes, #orbits, #live).
 // Wide screens put the sections in panes (src/layout/dock.ts); then several can be visible at once,
 // and the address only says which pane to bring forward.
-const VIEWS = ['notes', 'orbits', 'live'];
+const VIEWS = ['notes', 'orbits', 'live', 'graph'];
 const shown = new Set();     // sections currently on screen; only these animate or poll
 let dock = null;             // the pane controller, once the pane layout is up
 function setShown(v, on) {
   if (on === shown.has(v)) return;
+  if (v === 'graph') showGraph(on);
   if (!on) { shown.delete(v); return; }
   shown.add(v);
   if (v === 'orbits') refreshInfo(true);
@@ -758,7 +760,7 @@ $$('nav.tabs a').forEach(a => a.addEventListener('click', e => {
 }));
 
 /** Used by main.ts to hand the sections over to the pane layout. */
-const paneEls = { files: $('aside.side'), note: $('#pane'), orbits: $('#v-orbits'), live: $('#v-live') };
+const paneEls = { files: $('aside.side'), note: $('#pane'), orbits: $('#v-orbits'), live: $('#v-live'), graph: $('#v-graph') };
 export const appLayout = {
   elements: () => paneEls,
   parking: () => $('main'),
@@ -766,7 +768,7 @@ export const appLayout = {
   fallback() {
     dock = null;
     $('#v-notes').append(paneEls.files, paneEls.note);
-    $('main').append(paneEls.orbits, paneEls.live);
+    $('main').append(paneEls.orbits, paneEls.live, paneEls.graph);
     $('#resetlayout').hidden = true;
     shown.clear();
     route();
@@ -804,6 +806,24 @@ function loop(t) {
   requestAnimationFrame(loop);
 }
 
+/* ---------- graph view (loaded the first time it is shown) ---------- */
+let graphView = null, graphMod = null;
+const loadGraph = () => graphMod ??= import('./graph/graph').catch(err => { graphMod = null; throw err; });
+function showGraph(on) {
+  if (!on) { if (graphView) graphView.setVisible(false); return; }
+  loadGraph().then(m => {
+    if (!graphView) graphView = new m.GraphView($('#v-graph .graph-host'), {
+      notes: () => notes,
+      current: () => sel || null,
+      openNote: id => openNote(id),
+      openMissing: title => { goView('notes'); openTitle(title); },
+      openTag: tag => palette.open('search', '#' + tag),
+      settings: { load: () => store.get('astronotes.graph', {}), save: s => store.set('astronotes.graph', s) },
+    });
+    graphView.setVisible(shown.has('graph'));
+  }).catch(() => { $('#v-graph .graph-host').innerHTML = '<p class="empty">The graph could not load. Check your connection and open it again.</p>'; });
+}
+
 /* ---------- palette: quick switcher, command palette, full-text search ---------- */
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const keyName = k => MAC ? k.replace('Ctrl+Shift+', '⇧⌘').replace('Ctrl+', '⌘') : k;
@@ -833,6 +853,9 @@ function commands() {
     { label: 'Go to Notes', run: () => goView('notes') },
     { label: 'Go to Orbits', run: () => goView('orbits') },
     { label: 'Go to Live data (ISS)', run: () => goView('live') },
+    { label: 'Open the graph of linked notes', key: 'Ctrl+G', run: () => goView('graph') },
+    { label: 'Graph: show only the links around this note', when: () => n, run: () => { goView('graph'); loadGraph().then(() => graphView && graphView.setOption('local', true)).catch(() => {}); } },
+    { label: 'Graph: show every note', run: () => { goView('graph'); loadGraph().then(() => graphView && graphView.setOption('local', false)).catch(() => {}); } },
     { label: 'Orbits: play or pause', run: () => { goView('orbits'); setPlay(!sim.playing); } },
     { label: 'Orbits: jump to today', run: () => { goView('orbits'); sim.jd = jdNow(); refreshInfo(true); } },
     ...PL.map(p => ({ label: `Orbits: select ${p.n}`, run: () => { goView('orbits'); pickPlanet(p.i); } })),
@@ -876,6 +899,7 @@ const palette = createPalette({
 document.addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (k === 'g' && !e.shiftKey) { e.preventDefault(); palette.close(); goView('graph'); return; }
   const mode = k === 'o' && !e.shiftKey ? 'notes' : k === 'p' ? 'commands' : k === 'f' && e.shiftKey ? 'search' : null;
   if (!mode) return;
   e.preventDefault();

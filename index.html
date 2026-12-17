@@ -28,6 +28,7 @@
     <a href="#notes" data-view="notes">Notes</a>
     <a href="#orbits" data-view="orbits">Orbits</a>
     <a href="#live" data-view="live">Live data</a>
+    <a href="#graph" data-view="graph">Graph</a>
   </nav>
   <button class="btn sm" id="palbtn" type="button" aria-label="Search notes and commands" title="Notes: Ctrl+O · Commands: Ctrl+P · Search text: Ctrl+Shift+F"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="lbl">Search</span><kbd>Ctrl O</kbd></button>
   <button class="btn sm" id="resetlayout" type="button" hidden title="Put the panes back where they started">Reset layout</button>
@@ -127,6 +128,8 @@ console.log(iss.latitude, iss.longitude, iss.altitude, iss.velocity);</pre>
     <button class="btn sm" id="copycode">Copy code</button>
   </details>
 </section>
+
+<section id="v-graph" aria-label="Graph of linked notes" hidden><div class="graph-host"></div></section>
 </main>
 
 <div class="toast" id="toast" role="status" hidden><span id="toastmsg"></span><button class="btn sm" id="toastbtn" hidden></button></div>

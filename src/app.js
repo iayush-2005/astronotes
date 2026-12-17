@@ -8,6 +8,7 @@ import { rank, searchNotes, parseQuery } from './lib/search';
 import { createPalette, highlightIn } from './palette/palette';
 import { fileNameFor, uniquePath } from './lib/vault-sync';
 import { makeZip } from './lib/zip';
+import { normFolder, folderOfPath, folderTree, allFolders, renameFolder, sortNotes, SORTS, dailyTitle, fillTemplate, DAILY, TEMPLATES, DAILY_DEFAULT, unlinkedMentions, linkFirstMention } from './lib/organize';
 
 /* ---------- helpers ---------- */
 // In the pane layout, a pane hidden behind another tab is taken out of the page, yet the app keeps
@@ -213,9 +214,9 @@ const iss = await res.json(); // latitude, longitude, altitude, velocity
 > Ideas: log every pass over my city; chart altitude over a month to spot reboosts.
 
 #spaceflight #api`],
-['Observing log template', `Copy this note for each night out.
+['Observing log template', `A template: Ctrl+P → “New note from template” makes a fresh copy with today's date filled in.
 
-**Date:**
+**Date:** {{date}}
 **Place:**
 **Sky:** clear / hazy / cloudy, Bortle class
 **Equipment:**
@@ -233,6 +234,7 @@ The Geminid meteor shower peaks around 13–14 December each year. Best after mi
 {
   const saved = store.get(KEY, null);
   notes = saved && Array.isArray(saved.notes) ? saved.notes.filter(n => n && typeof n.title === 'string' && typeof n.body === 'string') : samples();
+  notes.forEach(n => { const f = normFolder(n.folder); if (f) n.folder = f; else delete n.folder; });
 }
 function save() {
   const ok = store.set(KEY, { version: 1, notes });
@@ -250,6 +252,17 @@ const saveTombs = () => store.set('astronotes.tombs', tombs);
 const ui = store.get('astronotes.ui', {});
 let sel = ui.sel && notes.some(n => n.id === ui.sel) ? ui.sel : (notes[0] || {}).id;
 let editing = null, q = '', tagF = null, lastDeleted = null, minis = [], previewTimer = 0;
+/* Organising (v2 milestone 9). Pins, empty folders, sort order and closed folders are kept on this
+   device; a note's folder travels with it (Drive sync, the notes folder, backups, .zip). */
+let pins = new Set(store.get('astronotes.pins', []));
+let extraFolders = store.get('astronotes.folders', []).map(normFolder).filter(Boolean);
+let sortBy = SORTS.some(x => x.key === store.get('astronotes.sort', '')) ? store.get('astronotes.sort', '') : 'recent';
+let closedFolders = new Set(store.get('astronotes.closed', []));
+const savePins = () => store.set('astronotes.pins', [...pins].filter(id => notes.some(n => n.id === id)));
+const saveFolders = () => store.set('astronotes.folders', extraFolders);
+const isTemplate = n => normFolder(n.folder).toLowerCase() === TEMPLATES.toLowerCase() || /\btemplate$/i.test(n.title.trim());
+const templates = () => sortNotes(notes.filter(isTemplate), 'title');
+const foldersNow = () => allFolders(notes, extraFolders);
 
 /* The note editor. Editing starts in a plain text box (#body), which always works; the CodeMirror
    editor with live preview (src/editor) replaces it as soon as its code has loaded. If that code
@@ -263,17 +276,33 @@ let showPreview = store.get('astronotes.preview', false);  // side-by-side rende
 
 function visible() {
   const ql = q.toLowerCase();
-  return notes.filter(n => (!ql || (n.title + '\n' + n.body).toLowerCase().includes(ql)) && (!tagF || tagsOf(n.body).includes(tagF)))
-    .sort((a, b) => b.updated - a.updated);
+  return sortNotes(notes.filter(n => (!ql || (n.title + '\n' + n.body).toLowerCase().includes(ql)) && (!tagF || tagsOf(n.body).includes(tagF))), sortBy);
+}
+const preview = n => stripCode(n.body).replace(/[#*>`\[\]{}$|-]/g, ' ').replace(/\s+/g, ' ').slice(0, 70);
+function noteItem(n, showFolder) {
+  const f = showFolder && n.folder ? `${n.folder} · ` : '';
+  return `<li><button data-id="${esc(n.id)}" aria-current="${n.id === sel}"><b>${pins.has(n.id) ? '<span class="pin" aria-label="Pinned"></span>' : ''}${esc(n.title)}</b><small>${esc(f + ago(n.updated))} · ${esc(preview(n))}</small></button></li>`;
+}
+function folderItem(node) {
+  const open = !closedFolders.has(node.path.toLowerCase());
+  const inner = node.folders.map(folderItem).join('') + node.notes.map(n => noteItem(n, false)).join('');
+  return `<li class="folder"><button class="fold" data-folder="${esc(node.path)}" aria-expanded="${open}" title="${esc(node.path)}"><span class="caret" aria-hidden="true"></span><span class="fname">${esc(node.name)}</span><span class="fcount">${node.count}</span></button>${open && inner ? `<ul>${inner}</ul>` : ''}</li>`;
+}
+/** The list: a flat, filtered list while searching or filtering by tag; otherwise Pinned, then folders, then the rest. */
+function listHTML() {
+  if (q || tagF) { const v = visible(); return v.length ? v.map(n => noteItem(n, true)).join('') : `<li class="hint" style="padding:8px 12px">No notes match.</li>`; }
+  if (!notes.length && !extraFolders.length) return `<li class="hint" style="padding:8px 12px">No notes yet.</li>`;
+  const pinned = sortNotes(notes.filter(n => pins.has(n.id)), sortBy), t = folderTree(notes, extraFolders, sortBy);
+  return (pinned.length ? `<li class="group" aria-hidden="true">Pinned</li>${pinned.map(n => noteItem(n, true)).join('')}<li class="group" aria-hidden="true">All notes</li>` : '')
+    + t.folders.map(folderItem).join('') + t.notes.map(n => noteItem(n, false)).join('');
 }
 function renderSide() {
   const counts = {};
   notes.forEach(n => tagsOf(n.body).forEach(t => counts[t] = (counts[t] || 0) + 1));
   const tags = Object.keys(counts).sort();
   $('#tags').innerHTML = tags.length ? `<button class="chip" data-tag="" aria-pressed="${!tagF}">All</button>` + tags.map(t => `<button class="chip" data-tag="${esc(t)}" aria-pressed="${tagF === t}">#${esc(t)} ${counts[t]}</button>`).join('') : '';
-  const v = visible();
-  $('#list').innerHTML = v.length ? v.map(n => `<li><button data-id="${esc(n.id)}" aria-current="${n.id === sel}"><b>${esc(n.title)}</b><small>${esc(ago(n.updated))} · ${esc(stripCode(n.body).replace(/[#*>`\[\]{}$|-]/g, ' ').replace(/\s+/g, ' ').slice(0, 70))}</small></button></li>`).join('')
-    : `<li class="hint" style="padding:8px 12px">No notes match.</li>`;
+  $('#list').innerHTML = listHTML();
+  $('#sort').value = sortBy;
   $('#samplehint').hidden = !notes.some(n => n.sample);
   if (graphView) graphView.refresh();        // notes or the open note changed: update the graph
 }
@@ -289,11 +318,15 @@ function renderPane() {
   if (editing) return renderEditor(pane);
   if (!n) { pane.innerHTML = `<div class="empty"><h2 style="color:var(--ink)">No note selected</h2><p>Pick a note on the left or start a new one.</p><button class="btn primary" data-act="new" aria-keyshortcuts="N">New note <kbd aria-hidden="true">N</kbd></button></div>`; return; }
   const out = linksOf(n.body).length, back = notes.filter(x => x.id !== n.id && linksOf(x.body).includes(n.title.toLowerCase()));
+  const mentions = unlinkedMentions(notes, n), pinned = pins.has(n.id), here = n.folder || '';
+  const folderOpts = [`<option value="">No folder</option>`, ...foldersNow().map(f => `<option value="${esc(f)}"${f.toLowerCase() === here.toLowerCase() ? ' selected' : ''}>${esc(f.replace(/\//g, ' / '))}</option>`), `<option value=":new">New folder…</option>`].join('');
   pane.innerHTML = `<article class="note">
-    <div class="note-head"><h1>${esc(n.title)}</h1><button class="btn alt" data-act="edit" aria-keyshortcuts="E">Edit <kbd aria-hidden="true">E</kbd></button><button class="btn ghost danger" data-act="del">Delete</button></div>
-    <div class="meta">Edited ${esc(ago(n.updated))} · ${out} link${out === 1 ? '' : 's'} out · ${back.length} backlink${back.length === 1 ? '' : 's'}</div>
+    <div class="note-head"><h1>${esc(n.title)}</h1><button class="btn alt" data-act="edit" aria-keyshortcuts="E">Edit <kbd aria-hidden="true">E</kbd></button><button class="btn ghost" data-act="pin" aria-pressed="${pinned}" aria-keyshortcuts="P">${pinned ? 'Unpin' : 'Pin'} <kbd aria-hidden="true">P</kbd></button><button class="btn ghost danger" data-act="del">Delete</button></div>
+    <div class="meta"><label class="movesel" title="Move to a folder"><span class="sr">Folder</span><select data-act="move">${folderOpts}</select></label> · Edited ${esc(ago(n.updated))} · ${out} link${out === 1 ? '' : 's'} out · ${back.length} backlink${back.length === 1 ? '' : 's'}</div>
+    ${isTemplate(n) ? `<p class="notice tpl">This is a template. <button class="btn sm" data-act="usetpl">New note from it</button></p>` : ''}
     <div class="md">${md(n.body)}</div>
     <section class="backlinks"><h2>Linked from</h2>${back.length ? `<ul>${back.map(b => `<li><a href="#" class="wl" data-note="${esc(b.title)}">${esc(b.title)}</a></li>`).join('')}</ul>` : '<p class="hint">No other note links here yet.</p>'}</section>
+    ${mentions.length ? `<section class="backlinks mentions"><h2>Mentioned in, not linked</h2><ul>${mentions.map(m => `<li><a href="#" class="wl" data-note="${esc(m.note.title)}">${esc(m.note.title)}</a> <button class="btn sm" data-act="linkmention" data-id="${esc(m.note.id)}" title="Turn the first mention into a link">Link</button><small>${esc(m.snippet)}</small></li>`).join('')}</ul></section>` : ''}
   </article>`;
   mountEmbeds(pane);
 }
@@ -390,6 +423,82 @@ function newNote(title = '') {
   sel = n.id; editing = { fresh: true }; renderSide(); renderPane();
   if (!title) $('#title').select();
 }
+/* ---------- organising: folders, pins, daily notes, templates ---------- */
+function setSort(k) { sortBy = k; store.set('astronotes.sort', k); renderSide(); }
+function togglePin(id = sel) {
+  if (!notes.some(n => n.id === id)) return;
+  pins.has(id) ? pins.delete(id) : pins.add(id); savePins(); renderSide(); if (!editing) renderPane();
+  toast(pins.has(id) ? 'Pinned to the top of the list.' : 'Unpinned.');
+}
+function moveNote(id, folder) {
+  const n = notes.find(x => x.id === id); if (!n) return;
+  const f = normFolder(folder);
+  if (f.toLowerCase() === normFolder(n.folder).toLowerCase()) return;
+  if (f) n.folder = f; else delete n.folder;
+  n.updated = Date.now(); delete n.sample;                 // a move travels through sync like an edit
+  closedFolders.delete(f.toLowerCase()); store.set('astronotes.closed', [...closedFolders]);
+  save(); renderSide(); if (!editing) renderPane();
+  toast(f ? `Moved to ${f.replace(/\//g, ' / ')}.` : 'Moved out of its folder.');
+}
+function askFolderName(msg, value = '') {
+  const r = prompt(msg, value);
+  if (r === null) return null;
+  const f = normFolder(r);
+  if (!f) { toast('That folder name is empty or not allowed.'); return null; }
+  return f;
+}
+function newFolder(moveId) {
+  const f = askFolderName('Name of the new folder (use / for a folder inside another):');
+  if (!f) { if (moveId) renderPane(); return; }
+  if (!foldersNow().some(x => x.toLowerCase() === f.toLowerCase())) { extraFolders.push(f); saveFolders(); }
+  if (moveId) moveNote(moveId, f); else { renderSide(); toast(`Folder “${f}” made. Move notes into it from a note's folder menu.`); }
+}
+function renameFolderAction(from) {
+  const to = askFolderName(`Rename the folder “${from}” to:`, from);
+  if (!to || to === from) return;
+  let moved = 0;
+  notes.forEach(n => { const f = renameFolder(n.folder || '', from, to); if (f !== (n.folder || '')) { if (f) n.folder = f; else delete n.folder; n.updated = Date.now(); moved++; } });
+  extraFolders = extraFolders.map(f => renameFolder(f, from, to)); saveFolders();
+  save(); renderSide(); if (!editing) renderPane();
+  toast(`Renamed to “${to}”${moved ? `, ${moved} note${moved === 1 ? '' : 's'} moved` : ''}.`);
+}
+function deleteFolderAction(path) {
+  const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  const inside = notes.filter(n => { const f = (n.folder || '').toLowerCase(), p = path.toLowerCase(); return f === p || f.startsWith(p + '/'); });
+  if (inside.length && !confirm(`Delete the folder “${path}”? Its ${inside.length} note${inside.length === 1 ? '' : 's'} move${inside.length === 1 ? 's' : ''} ${parent ? `to “${parent}”` : 'out of it'}; no note is deleted.`)) return;
+  inside.forEach(n => { const f = renameFolder(n.folder, path, parent); if (f) n.folder = f; else delete n.folder; n.updated = Date.now(); });
+  extraFolders = extraFolders.filter(f => f.toLowerCase() !== path.toLowerCase() && !f.toLowerCase().startsWith(path.toLowerCase() + '/')); saveFolders();
+  save(); renderSide(); if (!editing) renderPane();
+  toast(`Folder “${path}” removed.`);
+}
+/** Today's daily note (titled 2026-12-17, in the Daily folder), made from the "Daily" template if there is one. */
+function openDaily() {
+  const now = new Date(), title = dailyTitle(now), have = findNote(title);
+  goView('notes');
+  if (have) { select(have.id); return; }
+  const tpl = templates().find(t => /^daily/i.test(t.title));
+  const n = { id: uid(), title, body: fillTemplate(tpl ? tpl.body : DAILY_DEFAULT, { title, now }), updated: Date.now(), folder: DAILY };
+  notes.push(n); save(); q = ''; $('#q').value = ''; tagF = null;
+  sel = n.id; editing = {}; renderSide(); renderPane();
+}
+function newFromTemplate(t) {
+  const now = new Date(), base = t.title.replace(/\s*template$/i, '').trim() || 'Untitled note';
+  const title = uniqueTitle(`${base} ${dailyTitle(now)}`);
+  const folder = normFolder(t.folder).toLowerCase() === TEMPLATES.toLowerCase() ? '' : normFolder(t.folder);
+  const n = { id: uid(), title, body: fillTemplate(t.body, { title, now }), updated: Date.now(), ...(folder ? { folder } : {}) };
+  goView('notes'); notes.push(n); save(); q = ''; $('#q').value = ''; tagF = null;
+  sel = n.id; editing = {}; renderSide(); renderPane();
+  toast(`New note from “${t.title}”.`);
+}
+function linkMention(fromId) {
+  const target = notes.find(x => x.id === sel), from = notes.find(x => x.id === fromId);
+  if (!target || !from) return;
+  const body = linkFirstMention(from.body, target.title);
+  if (body === from.body) return;
+  from.body = body; from.updated = Date.now(); delete from.sample;
+  save(); renderSide(); renderPane();
+  toast(`Linked from “${from.title}”.`);
+}
 function openTitle(t) {
   const n = findNote(t);
   if (n) select(n.id); else { newNote(t); toast(`Created “${t}”. Write it, then Save.`); }
@@ -404,7 +513,14 @@ function delNote(btn) {
   toast(`Deleted “${lastDeleted.note.title}”.`, 'Undo', () => { const n = lastDeleted.note; delete tombs[n.id]; saveTombs(); n.updated = Date.now(); notes.splice(lastDeleted.index, 0, n); save(); select(n.id); });
 }
 
-$('#list').addEventListener('click', e => { const b = e.target.closest('button[data-id]'); if (b) select(b.dataset.id); });
+$('#list').addEventListener('click', e => {
+  const f = e.target.closest('button[data-folder]');
+  if (f) { const k = f.dataset.folder.toLowerCase(); closedFolders.has(k) ? closedFolders.delete(k) : closedFolders.add(k); store.set('astronotes.closed', [...closedFolders]); renderSide(); $(`#list button[data-folder="${CSS.escape(f.dataset.folder)}"]`)?.focus(); return; }
+  const b = e.target.closest('button[data-id]'); if (b) select(b.dataset.id);
+});
+$('#sort').addEventListener('change', e => setSort(e.target.value));
+$('#today').addEventListener('click', openDaily);
+$('#newfolder').addEventListener('click', () => newFolder());
 $('#tags').addEventListener('click', e => { const b = e.target.closest('[data-tag]'); if (!b) return; tagF = b.dataset.tag || null; renderSide(); });
 $('#q').addEventListener('input', e => { q = e.target.value; renderSide(); });
 $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') { const f = visible()[0]; if (f) select(f.id); } });
@@ -413,7 +529,12 @@ $('#pane').addEventListener('click', e => {
   const a = e.target.closest('a.wl, a.tag, [data-act]'); if (!a) return;
   if (a.matches('a.wl')) { e.preventDefault(); if (editing) return; openTitle(unesc(a.dataset.note)); }
   else if (a.matches('a.tag')) { e.preventDefault(); tagF = a.dataset.tag; renderSide(); }
-  else ({ edit: () => { editing = {}; renderPane(); }, save: saveEdit, cancel: cancelEdit, new: () => newNote(), del: () => delNote(a), preview: () => togglePreview(a) })[a.dataset.act]();
+  else if (a.dataset.act !== 'move') ({ edit: () => { editing = {}; renderPane(); }, save: saveEdit, cancel: cancelEdit, new: () => newNote(), del: () => delNote(a), preview: () => togglePreview(a),
+    pin: () => togglePin(), usetpl: () => { const t = notes.find(x => x.id === sel); if (t) newFromTemplate(t); }, linkmention: () => linkMention(a.dataset.id) })[a.dataset.act]?.();
+});
+$('#pane').addEventListener('change', e => {
+  const s = e.target.closest('select[data-act=move]'); if (!s) return;
+  if (s.value === ':new') newFolder(sel); else moveNote(sel, s.value);
 });
 $('#pane').addEventListener('change', e => {
   const cb = e.target.closest('input[data-line]'); if (!cb || editing) return;
@@ -429,6 +550,8 @@ document.addEventListener('keydown', e => {
   else if (!editing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable && !document.querySelector('dialog[open]')) {
     const k = e.key.toLowerCase();
     if (k === 'n') { e.preventDefault(); newNote(); }
+    else if (k === 'd') { e.preventDefault(); openDaily(); }
+    else if (k === 'p' && sel && notes.some(x => x.id === sel)) { e.preventDefault(); togglePin(); }
     else if (k === 'e' && sel && notes.some(x => x.id === sel)) { e.preventDefault(); if (dock) dock.openPane('note'); else goView('notes'); editing = {}; renderPane(); }
   }
 });
@@ -454,8 +577,8 @@ $('#dl').addEventListener('click', () => {
 $('#zip').addEventListener('click', () => {
   const vstate = store.get(VSTATE, {}), taken = new Set();
   const files = notes.map(n => {
-    const known = vstate[n.id] && vstate[n.id].path;
-    const path = known && !taken.has(known.toLowerCase()) ? known : uniquePath('', fileNameFor(n.title), taken);
+    const known = vstate[n.id] && vstate[n.id].path, dir = n.folder ? n.folder + '/' : '';
+    const path = known && !taken.has(known.toLowerCase()) && folderOfPath(known).toLowerCase() === (n.folder || '').toLowerCase() ? known : uniquePath(dir, fileNameFor(n.title), taken);
     taken.add(path.toLowerCase());
     return { path, text: n.body, date: new Date(n.updated) };
   });
@@ -472,10 +595,15 @@ async function importFiles(list) {
       for (const n of (data.notes || [])) {
         if (!n || typeof n.title !== 'string' || typeof n.body !== 'string') continue;
         const cur = notes.find(x => x.id === n.id);
-        if (cur) { if ((n.updated || 0) > cur.updated) { Object.assign(cur, n); updated++; } }
-        else { notes.push({ id: String(n.id || uid()), title: uniqueTitle(n.title), body: n.body, updated: +n.updated || Date.now() }); added++; }
+        const folder = normFolder(n.folder);
+        if (cur) { if ((n.updated || 0) > cur.updated) { Object.assign(cur, { title: n.title, body: n.body, updated: +n.updated }); if (folder) cur.folder = folder; else delete cur.folder; updated++; } }
+        else { notes.push({ id: String(n.id || uid()), title: uniqueTitle(n.title), body: n.body, updated: +n.updated || Date.now(), ...(folder ? { folder } : {}) }); added++; }
       }
-    } else { notes.push({ id: uid(), title: uniqueTitle(f.name.replace(/\.(md|txt)$/i, '')), body: text, updated: f.lastModified || Date.now() }); added++; }
+    } else {
+      // From "Import folder", keep the subfolder the file was in (the chosen folder itself is left out).
+      const rel = (f.webkitRelativePath || '').split('/').slice(1).join('/'), folder = rel ? folderOfPath(rel) : '';
+      notes.push({ id: uid(), title: uniqueTitle(f.name.replace(/\.(md|txt)$/i, '')), body: text, updated: f.lastModified || Date.now(), ...(folder ? { folder } : {}) }); added++;
+    }
   }
   save(); renderSide(); renderPane();
   toast(`Imported ${added} new note${added === 1 ? '' : 's'}${updated ? `, updated ${updated}` : ''}.`);
@@ -585,7 +713,7 @@ async function syncNow() {
       catch (e) { if (e.missing && attempt === 0) { sync.fileId = null; continue; } throw e; }
     }
     const remote = AstroSync.cleanRemote(remoteRaw);
-    let local = notes.map(n => ({ id: n.id, title: n.title, body: n.body, updated: n.updated, sample: n.sample }));
+    let local = notes.map(n => ({ id: n.id, title: n.title, body: n.body, updated: n.updated, sample: n.sample, ...(n.folder ? { folder: n.folder } : {}) }));
     const firstHere = !Object.keys(sync.base).length;
     if (firstHere && remote.notes.length && local.every(n => n.sample)) local = [];   // a new device: don't copy the samples up
     const res = AstroSync.merge({ local, remote: remote.notes, base: sync.base, localTombs: tombs, remoteTombs: remote.tombs });
@@ -596,7 +724,7 @@ async function syncNow() {
     }
     tombs = res.tombs; saveTombs();
     const remoteChanged = !sync.fileId || !AstroSync.sameSet(remote.notes, res.notes) || JSON.stringify(remote.tombs) !== JSON.stringify(res.tombs);
-    if (remoteChanged) sync.fileId = await upload({ app: 'AstroNotes', version: 1, savedAt: Date.now(), notes: res.notes.map(({ id, title, body, updated }) => ({ id, title, body, updated })), tombs: res.tombs }, sync.fileId);
+    if (remoteChanged) sync.fileId = await upload({ app: 'AstroNotes', version: 1, savedAt: Date.now(), notes: res.notes.map(({ id, title, body, updated, folder }) => ({ id, title, body, updated, ...(folder ? { folder } : {}) })), tombs: res.tombs }, sync.fileId);
     sync.base = res.base; sync.last = Date.now(); saveSync();
     if (localChanged) {
       if (!notes.some(n => n.id === sel) && !editing) sel = (visible()[0] || notes[0] || {}).id;
@@ -968,6 +1096,15 @@ function commands() {
     { label: 'Search inside notes…', key: 'Ctrl+Shift+F', run: () => palette.open('search') },
     { label: 'New note', key: 'N', run: () => createNote('') },
     { label: 'Edit this note', key: 'E', when: () => !editing && n, run: () => { goView('notes'); editing = {}; renderPane(); } },
+    { label: "Open today's daily note", key: 'D', run: openDaily },
+    { label: n && pins.has(n.id) ? 'Unpin this note' : 'Pin this note to the top', key: 'P', when: () => n, run: () => togglePin() },
+    ...templates().map(t => ({ label: `New note from template: ${t.title}`, run: () => newFromTemplate(t) })),
+    ...(n ? [...(n.folder ? [{ label: 'Move this note out of its folder', run: () => moveNote(n.id, '') }] : []),
+      ...foldersNow().filter(f => f.toLowerCase() !== (n.folder || '').toLowerCase()).map(f => ({ label: `Move this note to: ${f}`, run: () => moveNote(n.id, f) })),
+      { label: 'Move this note to a new folder…', run: () => newFolder(n.id) }] : []),
+    { label: 'New folder…', run: () => newFolder() },
+    ...foldersNow().flatMap(f => [{ label: `Rename folder: ${f}…`, run: () => renameFolderAction(f) }, { label: `Delete folder: ${f}…`, run: () => deleteFolderAction(f) }]),
+    ...SORTS.filter(x => x.key !== sortBy).map(x => ({ label: `Sort notes: ${x.label}`, run: () => setSort(x.key) })),
     { label: 'Save note', key: 'Ctrl+S', when: () => editing, run: saveEdit },
     { label: 'Cancel editing', key: 'Esc', when: () => editing, run: cancelEdit },
     { label: 'Show or hide the preview beside the editor', when: () => editing, run: () => togglePreview($('[data-act=preview]')) },

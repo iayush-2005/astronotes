@@ -592,6 +592,76 @@ async def main():
         record('Responsive', 'No sideways scrolling, editor, phone', over <= 0, f'{over}px overflow')
         await ctx.close()
 
+        # ---------- organising notes (v2 milestone 9) ----------
+        NOTES = "JSON.parse(localStorage.getItem('astronotes.v1')).notes"
+        FOLDER_OF = f"title => ({NOTES}.find(n => n.title === title) || {{}}).folder || ''"
+        ctx, page, errors = await fresh(b)
+        answers = []
+        page.on('dialog', lambda d: asyncio.ensure_future(d.accept(answers.pop(0) if answers else '') if d.type in ('prompt', 'confirm') else d.dismiss()))
+        note = lambda t: f'#list button[data-id]:has(b:text-is("{t}"))'
+        await page.click(note('Planets')); answers.append('Astronomy / Planets')
+        await page.select_option('#pane select[data-act=move]', ':new'); await page.wait_for_timeout(300)
+        await page.click(note("Kepler's laws")); await page.select_option('#pane select[data-act=move]', 'Astronomy'); await page.wait_for_timeout(300)
+        tree = await page.evaluate("[...document.querySelectorAll('#list .fold')].map(b => b.dataset.folder + ':' + b.querySelector('.fcount').textContent)")
+        moved = [await page.evaluate(FOLDER_OF, 'Planets'), await page.evaluate(FOLDER_OF, "Kepler's laws")]
+        meta = await page.inner_text('#pane .meta')
+        record('Organise', 'Folders: "New folder…" in a note\'s folder menu makes the folder and moves the note; folders nest and count their notes',
+               moved == ['Astronomy/Planets', 'Astronomy'] and tree == ['Astronomy:2', 'Astronomy/Planets:1'] and not errors, json.dumps([moved, tree]))
+        await page.click('#list button[data-folder="Astronomy"]'); await page.wait_for_timeout(200)
+        hidden = await page.locator(note("Kepler's laws")).count() == 0
+        await page.reload(); await page.wait_for_timeout(800)
+        still = await page.locator(note("Kepler's laws")).count() == 0 and await page.get_attribute('#list button[data-folder="Astronomy"]', 'aria-expanded') == 'false'
+        await page.click('#list button[data-folder="Astronomy"]'); await page.wait_for_timeout(200)
+        record('Organise', 'A folder closes and opens with a click, and stays as it was after a reload', hidden and still and await page.locator(note("Kepler's laws")).count() == 1)
+        await page.click(note('ISS')); await page.click('#pane h1'); await page.keyboard.press('p'); await page.wait_for_timeout(200)
+        groups = await page.evaluate("[...document.querySelectorAll('#list li.group')].map(l => l.textContent)")
+        first = await page.inner_text('#list li:nth-child(2) b')
+        await page.click('#pane [data-act=pin]'); await page.wait_for_timeout(200)
+        record('Organise', 'P pins the open note to the top of the list; the Pin button unpins it',
+               groups == ['Pinned', 'All notes'] and first == 'ISS' and await page.locator('#list li.group').count() == 0, json.dumps([groups, first]))
+        await page.select_option('#sort', 'title'); await page.wait_for_timeout(200)
+        top = await page.locator('#list > li > button[data-id] b').all_inner_texts()
+        await page.reload(); await page.wait_for_timeout(800)
+        record('Organise', 'Sorting A–Z orders the notes by title, and the choice is remembered',
+               top == sorted(top, key=str.lower) and await page.input_value('#sort') == 'title', json.dumps(top))
+        await page.select_option('#sort', 'recent')
+        today = _dt.date.today().isoformat()
+        await page.click('#pane h1'); await page.keyboard.press('d'); await page.wait_for_timeout(500)
+        ed = await page.input_value('#title') if await page.locator('#title').count() else ''
+        await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        await page.click('#pane h1'); await page.keyboard.press('d'); await page.wait_for_timeout(400)
+        daily = [n for n in await page.evaluate(NOTES) if n['title'] == today]
+        record('Organise', "D opens today's daily note in the Daily folder, filled from the daily template; pressing it again opens the same note",
+               ed == today and len(daily) == 1 and daily[0].get('folder') == 'Daily' and _dt.date.today().strftime('%B') in daily[0]['body'], json.dumps(daily)[:160])
+        await page.click('#pane h1'); await page.keyboard.press('Control+p'); await page.wait_for_timeout(150); await page.keyboard.type('template'); await page.wait_for_timeout(200)
+        await page.click('.pal-list [role=option]:has-text("New note from template: Observing log template")'); await page.wait_for_timeout(400)
+        made = await page.input_value('#title'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        record('Organise', 'A template makes a new note with the date filled in',
+               made == f'Observing log {today}' and f'**Date:** {today}' in (await note_body(page, made) or ''), made)
+        await page.click('#new'); await page.fill('#title', 'Mention check'); await fill_body(page, 'The planets line up. Also `Planets` in code.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(300)
+        await page.click(note('Planets')); await page.wait_for_timeout(300)
+        listed = await page.locator('#pane .mentions li:has-text("Mention check")').count() == 1
+        await page.click('#pane .mentions li:has-text("Mention check") [data-act=linkmention]'); await page.wait_for_timeout(300)
+        record('Organise', 'Unlinked mentions are listed under the note; Link turns the first one into a [[link]] (code left alone)',
+               listed and await note_body(page, 'Mention check') == 'The [[Planets|planets]] line up. Also `Planets` in code.'
+               and await page.locator('#pane .backlinks a.wl:text-is("Mention check")').count() >= 1, await note_body(page, 'Mention check'))
+        answers.append('Space')
+        await page.click('#pane h1'); await page.keyboard.press('Control+p'); await page.wait_for_timeout(150); await page.keyboard.type('rename folder: Astronomy'); await page.wait_for_timeout(200)
+        await page.click('.pal-list [role=option]:has-text("Rename folder: Astronomy…")'); await page.wait_for_timeout(300)
+        renamed = [await page.evaluate(FOLDER_OF, 'Planets'), await page.evaluate(FOLDER_OF, "Kepler's laws")]
+        answers.append('yes')
+        await page.click('#pane h1'); await page.keyboard.press('Control+p'); await page.wait_for_timeout(150); await page.keyboard.type('delete folder: Space/Planets'); await page.wait_for_timeout(200)
+        await page.click('.pal-list [role=option]:has-text("Delete folder: Space/Planets…")'); await page.wait_for_timeout(300)
+        record('Organise', 'Renaming a folder moves everything inside it; deleting a folder moves its notes up a level and deletes none',
+               renamed == ['Space/Planets', 'Space'] and await page.evaluate(FOLDER_OF, 'Planets') == 'Space' and await note_body(page, 'Planets') is not None and not errors, json.dumps(renamed))
+        await page.evaluate("""() => { const d = JSON.parse(localStorage.getItem('astronotes.v1')); d.notes.push({ id: 'evil-f', title: 'Evil folder', body: 'x', updated: Date.now(), folder: '<img src=x onerror=window.__xss=1>/../../.ssh' }); localStorage.setItem('astronotes.v1', JSON.stringify(d)); }""")
+        await page.reload(); await page.wait_for_timeout(800)
+        f = ' | '.join(await page.evaluate("[...document.querySelectorAll('#list .fold')].map(b => b.dataset.folder)"))   # folders as the app uses them
+        record('Security', 'Hostile folder names are cleaned and shown as text (no code runs, no climbing out with ../ or hidden folders)',
+               not await page.evaluate('window.__xss') and await page.locator('#list img').count() == 0 and '..' not in f and '/.' not in f and '<' not in f, f)
+        record('Organise', 'No script errors while organising', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+
         # ---------- NASA: Sky today and Asteroids (v2 milestone 7) ----------
         today = _dt.datetime.now(_dt.timezone.utc).date()
         monday = (today - _dt.timedelta(days=today.weekday())).isoformat()
@@ -692,9 +762,9 @@ async def main():
         await page.evaluate(OUTSIDE, ['Missions/Mangalyaan.md', 'Reached Mars in 2014. See [[Planets]].'])
         await page.evaluate(OUTSIDE, ['.obsidian/workspace.md', 'settings, not a note'])
         await page.evaluate(OUTSIDE, ['Huge.md', 'x' * 2_100_000])
-        await page.click('#list li:has-text("Orbital elements") button'); await page.click('#pane [data-act=edit]')
+        await page.click('#list button[data-id]:has(b:text-is("Orbital elements"))'); await page.click('#pane [data-act=edit]')
         await fill_body(page, 'My own notes on elements.'); await page.keyboard.press('Control+s')
-        await page.click('#list li:has-text("Planets") button'); await page.click('#pane [data-act=edit]')
+        await page.click('#list button[data-id]:has(b:text-is("Planets"))'); await page.click('#pane [data-act=edit]')
         await fill_body(page, 'My planets note from the app.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(200)
         await page.click('[data-vault=open]'); await page.wait_for_timeout(1500)
         files = await page.evaluate(FOLDER)
@@ -711,12 +781,12 @@ async def main():
         await page.wait_for_timeout(5000)
         record('Folder', 'Edits and new files made in another program (Zed, Obsidian) appear within a few seconds',
                await page.evaluate(STORED, 'Planets') == 'Edited in Zed.' and 'Chandrayaan-3' in await page.locator('#list li b').all_inner_texts())
-        await page.click('#list li:has-text("Chandrayaan-3") button'); await page.click('#pane [data-act=edit]')
+        await page.click('#list button[data-id]:has(b:text-is("Chandrayaan-3"))'); await page.click('#pane [data-act=edit]')
         await page.fill('#title', 'Chandrayaan 3 landing'); await fill_body(page, 'Landed 23 Aug 2023.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(1200)
         files = await page.evaluate(FOLDER)
         record('Folder', 'Editing and renaming a note rewrites and renames its file, in the same subfolder',
                files.get('Missions/Chandrayaan 3 landing.md') == 'Landed 23 Aug 2023.' and 'Missions/Chandrayaan-3.md' not in files)
-        await page.click('#list li:has-text("Mangalyaan") button'); await page.click('#pane [data-act=del]'); await page.click('#pane [data-act=del]'); await page.wait_for_timeout(1200)
+        await page.click('#list button[data-id]:has(b:text-is("Mangalyaan"))'); await page.click('#pane [data-act=del]'); await page.click('#pane [data-act=del]'); await page.wait_for_timeout(1200)
         files = await page.evaluate(FOLDER)
         trashed = [k for k in files if k.startswith('.trash/Missions/Mangalyaan')]
         await page.click('.toast button:has-text("Undo")'); await page.wait_for_timeout(1200)
@@ -724,13 +794,13 @@ async def main():
         record('Folder', 'Deleting a note moves its file to .trash (never destroyed); Undo puts it back in its subfolder',
                len(trashed) == 1 and back.get('Missions/Mangalyaan.md') == 'Reached Mars in 2014. See [[Planets]].' and 'Mangalyaan.md' not in back, json.dumps(trashed))
         await page.evaluate(OUTSIDE, ['Orbital elements.md', 'Changed in Zed at the same time.'])
-        await page.click('#list li:has-text("Orbital elements") button'); await page.click('#pane [data-act=edit]')
+        await page.click('#list button[data-id]:has(b:text-is("Orbital elements"))'); await page.click('#pane [data-act=edit]')
         await fill_body(page, 'Changed in the app at the same time.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(1500)
         files = await page.evaluate(FOLDER)
         record('Folder', 'Changed in both places at once: both versions are kept, the other as a conflict copy',
                files.get('Orbital elements.md') == 'Changed in the app at the same time.' and files.get('Orbital elements (conflict copy).md') == 'Changed in Zed at the same time.'
                and 'Orbital elements (conflict copy)' in await page.evaluate(TITLES))
-        await page.click('#list li:has-text("Planets (from this browser)") button'); await page.click('#pane [data-act=edit]'); await page.wait_for_selector('.cm-editor #body')
+        await page.click('#list button[data-id]:has(b:text-is("Planets (from this browser)"))'); await page.click('#pane [data-act=edit]'); await page.wait_for_selector('.cm-editor #body')
         await page.evaluate(OUTSIDE, ['Planets (from this browser).md', 'Changed in Zed while the app was editing it.'])
         await page.wait_for_timeout(5000)
         await fill_body(page, 'Finished my edit.'); await page.keyboard.press('Control+s'); await page.wait_for_timeout(1500)

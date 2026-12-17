@@ -8,10 +8,13 @@
 //   both changed differently      -> the newer edit stays; the other is kept as "… (conflict copy)"
 //   file gone, note unchanged     -> it was deleted or moved outside: remove the note
 //   note deleted in the app       -> move the file to .trash (unless it was edited since)
-//   new file in the folder        -> new note, titled by its file name
+//   new file in the folder        -> new note, titled by its file name, in the folder of its subfolder
+//   note moved to another folder  -> its file moves to that subfolder (v2 milestone 9)
 // Untouched sample notes are never written into someone's folder.
 
-export interface VNote { id: string; title: string; body: string; updated: number; sample?: boolean }
+import { normFolder, folderOfPath } from './organize';
+
+export interface VNote { id: string; title: string; body: string; updated: number; sample?: boolean; folder?: string }
 /** A .md file in the folder. `text` is null when it wasn't read because it hasn't changed. */
 export interface VFile { path: string; mtime: number; text: string | null }
 /** What each synced note looked like last time: where its file is, its title, body hash and file time. */
@@ -66,8 +69,11 @@ export function reconcile(o: { local: VNote[]; files: VFile[]; state: VState; ne
   const uniqueTitle = (t: string) => { let s = t, k = 2; while (titles.has(s.toLowerCase())) s = `${t} (${k++})`; titles.add(s.toLowerCase()); return s; };
   const write = (n: VNote, path: string) => { plan.writes.push({ id: n.id, path, text: n.body }); taken.add(lower(path)); state[n.id] = { path, title: n.title, hash: hashText(n.body), mtime: 0 }; };
   const keep = (n: VNote, f: VFile) => { state[n.id] = { path: f.path, title: n.title, hash: hashText(f.text ?? n.body), mtime: f.mtime }; };
+  /** A note's subfolder in the vault: its folder, cleaned, with a trailing slash ('' for the top). */
+  const dirFor = (n: VNote) => { const f = normFolder(n.folder); return f ? f + '/' : ''; };
+  const sameDir = (a: string, b: string) => normFolder(a).toLowerCase() === normFolder(b).toLowerCase();
   const pathFor = (n: VNote, from?: string) => {
-    const dir = from ? dirOf(from) : '', want = dir + fileNameFor(n.title);
+    const dir = dirFor(n), want = dir + fileNameFor(n.title);
     if (from && lower(want) === lower(from)) return from;
     if (from) taken.delete(lower(from));
     const p = uniquePath(dir, fileNameFor(n.title), taken);
@@ -75,7 +81,7 @@ export function reconcile(o: { local: VNote[]; files: VFile[]; state: VState; ne
     return p;
   };
   const copyOf = (n: VNote, body: string, updated: number, dir: string) => {
-    const c: VNote = { id: newId(), title: uniqueTitle(n.title + CONFLICT), body, updated };
+    const c: VNote = { id: newId(), title: uniqueTitle(n.title + CONFLICT), body, updated, ...(n.folder ? { folder: n.folder } : {}) };
     plan.notes.push(c);
     write(c, uniquePath(dir, fileNameFor(c.title), taken));
     plan.conflicts.push({ title: n.title, copy: c.title });
@@ -87,15 +93,16 @@ export function reconcile(o: { local: VNote[]; files: VFile[]; state: VState; ne
     const n = { ...n0 }; delete n.sample;
     const st = o.state[n.id], f = st ? byPath.get(lower(st.path)) : undefined;
     if (!st) { fresh.push(n); continue; }
+    if (n.folder === undefined) { const d = folderOfPath(st.path); if (d) n.folder = d; }   // notes from before folders
     if (!f && st.trashed) {                               // deleted here, then Undo: back where it was
-      write(n, uniquePath(dirOf(st.path), fileNameFor(n.title), taken)); plan.notes.push(n);
+      write(n, uniquePath(dirFor(n), fileNameFor(n.title), taken)); plan.notes.push(n);
       continue;
     }
     if (!f) {
       // The file is gone. If the note wasn't edited since the last sync, it was deleted or moved
       // outside the app: remove it here too. Otherwise keep the edit and write the file again.
       if (hashText(n.body) === st.hash && n.title === st.title) { plan.removed++; continue; }
-      write(n, uniquePath(dirOf(st.path), fileNameFor(n.title), taken)); plan.notes.push(n);
+      write(n, uniquePath(dirFor(n), fileNameFor(n.title), taken)); plan.notes.push(n);
       continue;
     }
     claimed.add(lower(f.path));
@@ -107,7 +114,8 @@ export function reconcile(o: { local: VNote[]; files: VFile[]; state: VState; ne
       else { copyOf(n, f.text!, f.mtime, dirOf(f.path)); writeBody = true; }
     } else if (fileChanged) { n.body = f.text!; n.updated = f.mtime; plan.updated++; }
     else if (bodyChanged) writeBody = true;
-    const target = titleChanged ? pathFor(n, f.path) : f.path;
+    const moved = !sameDir(n.folder ?? '', dirOf(f.path));
+    const target = titleChanged || moved ? pathFor(n, f.path) : f.path;
     if (target !== f.path) { plan.removes.push(f.path); write(n, target); }
     else if (writeBody) write(n, f.path);
     else state[n.id] = { path: f.path, title: n.title, hash: hashText(n.body), mtime: f.mtime };
@@ -117,10 +125,10 @@ export function reconcile(o: { local: VNote[]; files: VFile[]; state: VState; ne
   // Pass 2: notes not in the folder yet. A file of the same name with the same text is the same note;
   // a different one keeps its name, and the app's note is saved beside it.
   for (const n of fresh) {
-    const name = fileNameFor(n.title), same = byPath.get(lower(name));
+    const dir = dirFor(n), name = dir + fileNameFor(n.title), same = byPath.get(lower(name));
     if (same && !claimed.has(lower(name)) && same.text === n.body) { claimed.add(lower(name)); keep(n, same); plan.notes.push(n); continue; }
     if (same && !claimed.has(lower(name))) { titles.delete(n.title.toLowerCase()); n.title = uniqueTitle(n.title + ' (from this browser)'); }
-    write(n, uniquePath('', fileNameFor(n.title), taken)); plan.notes.push(n);
+    write(n, uniquePath(dir, fileNameFor(n.title), taken)); plan.notes.push(n);
   }
 
   // Files no note claimed: deleted in the app (move to .trash), or new in the folder (import).
@@ -131,7 +139,8 @@ export function reconcile(o: { local: VNote[]; files: VFile[]; state: VState; ne
     const gone = deletedHere.get(key);
     if (gone && (f.mtime === gone.s.mtime || (f.text !== null && hashText(f.text) === gone.s.hash))) { plan.trash.push(f.path); state[gone.id] = { ...gone.s, trashed: now }; continue; }
     if (f.text === null) continue;                       // unread and unchanged: nothing to import
-    const n: VNote = { id: gone ? gone.id : newId(), title: uniqueTitle(titleFromPath(f.path)), body: f.text, updated: f.mtime };
+    const folder = folderOfPath(f.path);
+    const n: VNote = { id: gone ? gone.id : newId(), title: uniqueTitle(titleFromPath(f.path)), body: f.text, updated: f.mtime, ...(folder ? { folder } : {}) };
     state[n.id] = { path: f.path, title: n.title, hash: hashText(f.text), mtime: f.mtime };
     plan.notes.push(n); plan.added++;
   }

@@ -227,3 +227,25 @@ details summary{font:500 14px var(--mono)}
 .stage,figure.embed,.nasa-pic{--ink:#e8e4dc;--mute:#a3a59f;--ice:#8aa8f5;--accent-ink:#f07d62;--line:#2a2e33;color:var(--ink)}
 @media (max-width:359px){.brand span{display:none}}
 #info h2{display:flex;align-items:center;gap:10px}.pdot{width:12px;height:12px;border-radius:50%;flex:none}
+
+/* ---- v2 milestone 9: organising notes ---- */
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.filebar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.filebar .sortby{margin-left:auto}
+select{background:var(--bg);border:1px solid var(--line);border-radius:2px;min-height:34px;padding:4px 8px;font:13px var(--mono);color:var(--ink)}
+select:hover{border-color:var(--line2)}
+.list ul{list-style:none;margin:0;padding:0 0 0 12px;border-left:1px solid var(--line);margin-left:11px}
+.list li.group{font:italic 12px/1 var(--mono);color:var(--mute);padding:10px 12px 4px}
+.list .fold{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:6px 10px;background:none;border:0;border-radius:2px;color:var(--ink);cursor:pointer;font:500 13px var(--mono);text-align:left}
+.list .fold:hover{background:var(--panel2)}
+.list .caret{width:0;height:0;border:4px solid transparent;border-left:6px solid var(--mute);border-right:0;transition:transform .15s;flex:none}
+.list .fold[aria-expanded=true] .caret{transform:rotate(90deg)}
+.list .fname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .fcount{color:var(--mute);font-size:12px}
+.list .pin{display:inline-block;width:7px;height:7px;background:var(--accent);margin:0 8px 2px 0;transform:rotate(45deg)}
+.meta .movesel select{min-height:30px;padding:2px 6px;font:italic 13px var(--mono);color:var(--mute);border-color:transparent;background:transparent;max-width:60%}
+.meta .movesel select:hover,.meta .movesel select:focus-visible{border-color:var(--line2);color:var(--ink)}
+.btn.icon{padding:4px 8px}
+.mentions li{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:4px 10px;margin:6px 0}
+.mentions li small{grid-column:1 / -1;color:var(--mute);font-size:13px;line-height:1.5}
+.notice.tpl{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 18px}

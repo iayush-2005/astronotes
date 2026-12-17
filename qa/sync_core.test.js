@@ -99,3 +99,14 @@ test('cleanRemote drops malformed or hostile entries', () => {
   assert.deepEqual(Object.keys(c.tombs), ['good']);
   assert.deepEqual(cleanRemote('not json').notes, []);
 });
+
+test('folders (v2 milestone 9): a move syncs like an edit; cleaned; folder-only clashes make no copy', () => {
+  const moved = { ...N('a', 'A', 'x', T0 + 5), folder: 'Astro/Planets' };
+  const r = merge({ local: [moved], remote: [N('a', 'A', 'x', T0)], base: { a: T0 } });
+  assert.equal(r.notes[0].folder, 'Astro/Planets');
+  assert.equal(sameSet([N('a', 'A', 'x', T0)], r.notes), false);      // so it is uploaded
+  const both = merge({ local: [{ ...N('a', 'A', 'x', T0 + 5), folder: 'One' }], remote: [{ ...N('a', 'A', 'x', T0 + 9), folder: 'Two' }], base: { a: T0 } });
+  assert.equal(both.notes.length, 1); assert.equal(both.notes[0].folder, 'Two'); assert.equal(both.conflicts.length, 0);
+  const c = cleanRemote({ notes: [{ ...N('a', 'A', 'x', T0), folder: '  ' }, { ...N('b', 'B', 'y', T0), folder: { evil: 1 } }, { ...N('c', 'C', 'z', T0), folder: 'Daily' }] });
+  assert.deepEqual(c.notes.map(n => n.folder), [undefined, undefined, 'Daily']);
+});

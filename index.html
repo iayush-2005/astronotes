@@ -57,6 +57,11 @@
       <input id="q" type="search" placeholder="Filter notes   /" aria-label="Search notes" autocomplete="off">
       <button class="btn primary" id="new" title="New note (N)" aria-keyshortcuts="N">New <kbd aria-hidden="true">N</kbd></button>
     </div>
+    <div class="filebar">
+      <button class="btn sm" id="today" type="button" title="Open today's daily note (D)" aria-keyshortcuts="D">Today <kbd aria-hidden="true">D</kbd></button>
+      <button class="btn sm icon" id="newfolder" type="button" title="New folder" aria-label="New folder"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10.5v5M9.5 13h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+      <label class="sortby"><span class="sr">Sort notes by</span><select id="sort"><option value="recent">Recent</option><option value="oldest">Oldest</option><option value="title">A–Z</option></select></label>
+    </div>
     <div class="tags" id="tags"></div>
     <ul class="list" id="list"></ul>
     <p class="hint" id="samplehint" hidden>Six sample notes are loaded to get you started. Edit or delete them freely.</p>

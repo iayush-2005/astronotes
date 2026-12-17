@@ -188,3 +188,40 @@ describe('keeping in step', () => {
     settled(p.notes, disk, p.state);
   });
 });
+
+describe('folders (v2 milestone 9)', () => {
+  test('a note in a folder is written into that subfolder; files in subfolders come in with their folder', () => {
+    const disk = new Disk(); disk.edit('Astro/Planets/Mars.md', 'red');
+    const p = sync([{ ...note('a', 'Log', 'x'), folder: 'Daily' }], disk, {});
+    expect([...disk.files.keys()].sort()).toEqual(['Astro/Planets/Mars.md', 'Daily/Log.md']);
+    expect(p.notes.find(n => n.title === 'Mars')?.folder).toBe('Astro/Planets');
+    settled(p.notes, disk, p.state);
+  });
+  test('moving a note in the app moves its file; moving it to the top level moves it out', () => {
+    const disk = new Disk();
+    let p = sync([note('a', 'Mars', 'red')], disk, {});
+    p = sync(p.notes.map(n => ({ ...n, folder: 'Planets', updated: 2000 })), disk, p.state);
+    expect([...disk.files.keys()]).toEqual(['Planets/Mars.md']); expect(p.removes).toEqual(['Mars.md']);
+    settled(p.notes, disk, p.state);
+    p = sync(p.notes.map(n => ({ ...n, folder: '' })), disk, p.state);
+    expect([...disk.files.keys()]).toEqual(['Mars.md']);
+    settled(p.notes, disk, p.state);
+  });
+  test('notes saved before folders existed keep the subfolder their file is in (nothing moves)', () => {
+    const disk = new Disk(); disk.edit('Odd: name/Mars.md', 'red');
+    const p1 = sync([], disk, {});
+    const old = p1.notes.map(({ folder, ...n }) => n);          // as stored by version m8: no folder field
+    const p2 = sync(old, disk, p1.state);
+    expect(p2.writes).toEqual([]); expect(p2.removes).toEqual([]);
+    expect(p2.notes[0].folder).toBe('Odd name');
+  });
+  test('Undo after deleting a note in a folder puts the file back in that folder', () => {
+    const disk = new Disk();
+    let p = sync([{ ...note('a', 'Mars', 'red'), folder: 'Planets' }], disk, {});
+    const kept = p.notes;
+    p = sync([], disk, p.state, 50_000);
+    expect(disk.trash).toEqual(['Planets/Mars.md']);
+    p = sync(kept, disk, p.state, 60_000);
+    expect([...disk.files.keys()]).toEqual(['Planets/Mars.md']);
+  });
+});

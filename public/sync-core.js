@@ -2,7 +2,8 @@
  * Used by index.html in the browser and by qa/sync_core.test.js in Node.
  *
  * Model
- *   note   = { id, title, body, updated }   updated = ms timestamp of the last edit
+ *   note   = { id, title, body, updated, folder? }   updated = ms timestamp of the last edit;
+ *            folder = 'A/B' (v2 milestone 9), left out for the top level
  *   base   = { [id]: updated }              what each note looked like at the last successful sync
  *   tombs  = { [id]: deletedAt }            deletions, so they spread to other devices
  *
@@ -22,7 +23,10 @@
     if (typeof n.title !== 'string' || typeof n.body !== 'string') return null;
     const updated = Number(n.updated);
     if (!Number.isFinite(updated) || updated <= 0) return null;
-    return { id: n.id, title: n.title.slice(0, 300), body: n.body, updated };
+    const c = { id: n.id, title: n.title.slice(0, 300), body: n.body, updated };
+    // The app cleans folder paths fully before using them (src/lib/organize.ts normFolder).
+    if (typeof n.folder === 'string' && n.folder.trim()) c.folder = n.folder.slice(0, 400);
+    return c;
   }
 
   /** Validate untrusted data downloaded from Drive (or anywhere else). */
@@ -43,7 +47,7 @@
     return out;
   }
 
-  const same = (a, b) => a.title === b.title && a.body === b.body && a.updated === b.updated;
+  const same = (a, b) => a.title === b.title && a.body === b.body && a.updated === b.updated && (a.folder || '') === (b.folder || '');
 
   function merge({ local = [], remote = [], base = {}, localTombs = {}, remoteTombs = {}, now = Date.now(), keepTombDays = 90 }) {
     const L = new Map(local.map(n => [n.id, n]));
@@ -67,6 +71,7 @@
             const copyId = `${id}-c${loser.updated}`;
             if (!L.has(copyId) && !R.has(copyId) && !(tombs[copyId] >= loser.updated)) {
               const copy = { id: copyId, title: `${loser.title} (conflict copy)`, body: loser.body, updated: loser.updated };
+              if (loser.folder) copy.folder = loser.folder;
               out.push(copy); conflicts.push({ id, title: winner.title, copyId });
             }
           } else if (lChanged && !rChanged) pick = l;

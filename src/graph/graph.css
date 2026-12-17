@@ -8,7 +8,7 @@
 .graph-stage { position: relative; flex: 1 1 auto; min-height: 360px; background: var(--sky); }
 .graph-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .graph-stage canvas:focus-visible { outline: 2px solid var(--ice); outline-offset: -2px; }
-.graph-tip { position: absolute; pointer-events: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 20px #0008; }
+.graph-tip { position: absolute; pointer-events: none; background: var(--panel2); border: 1px solid var(--line); border-radius:3px; padding: 4px 9px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 20px #0008; }
 .graph-legend { position: absolute; left: 12px; bottom: 8px; right: 12px; margin: 0; color: var(--mute); font-size: 12px; pointer-events: none; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .graph-legend span { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: -6px; }
 .lg-note { background: var(--ice); } .lg-cur { background: var(--accent); } .lg-miss { border: 1.5px solid var(--mute); } .lg-tag { background: var(--ok); }

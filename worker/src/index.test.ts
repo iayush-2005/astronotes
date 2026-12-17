@@ -7,10 +7,11 @@ const SITE = 'https://iayush-2005.github.io', KEY = 'n4sAsecretKEY0123456789abcd
 const NOW = Date.parse('2026-12-17T08:00:00Z');
 
 /** A fake NASA and a fake edge cache, recording what the Worker asks for. */
-function setup(nasa: (url: string) => Response | Promise<Response> = u => new Response(u.includes('/apod') ? fixture('apod.json') : fixture('neo-feed.json'))) {
+type Init = { signal?: AbortSignal; headers?: Record<string, string> };
+function setup(nasa: (url: string, init?: Init) => Response | Promise<Response> = u => new Response(u.includes('/apod') ? fixture('apod.json') : fixture('neo-feed.json'))) {
   const calls: string[] = [], store = new Map<string, string>();
   const deps: Deps = {
-    fetch: async u => { calls.push(u); return nasa(u); },
+    fetch: async (u, init) => { calls.push(u); return nasa(u, init); },
     cache: { match: async r => store.has(r.url) ? new Response(store.get(r.url)) : undefined, put: async (r, res) => { store.set(r.url, await res.text()); } },
     now: () => NOW,
   };
@@ -88,14 +89,14 @@ describe('caching', () => {
   });
   test('errors are never cached', async () => {
     let n = 0;
-    const s = setup(() => (++n === 1 ? new Response('{}', { status: 500 }) : new Response(fixture('apod.json'))));
+    const s = setup(() => (++n <= 2 ? new Response('{}', { status: 500 }) : new Response(fixture('apod.json'))));   // fails twice (first try and retry)
     expect((await s.get('/apod')).status).toBe(502);
     expect((await s.get('/apod')).status).toBe(200);
   });
 });
 
 describe('when NASA has trouble', () => {
-  const status = async (nasa: (u: string) => Response | Promise<Response>) => {
+  const status = async (nasa: (u: string, init?: Init) => Response | Promise<Response>) => {
     const r = await setup(nasa).get('/apod'); return [r.status, ((await r.json()) as { error: string }).error];
   };
   test('limit reached, key refused, no picture, broken answer, no answer: clear messages, no raw NASA text', async () => {
@@ -103,7 +104,21 @@ describe('when NASA has trouble', () => {
     expect(await status(() => new Response('bad key', { status: 403 }))).toEqual([502, 'NASA refused the API key. Check the NASA_KEY secret.']);
     expect(await status(() => new Response('{}', { status: 400 }))).toEqual([404, 'NASA has nothing for that date.']);
     expect(await status(() => new Response('<html>oops</html>'))).toEqual([502, 'NASA sent something unexpected.']);
-    expect(await status(() => { throw new Error('network'); })).toEqual([504, 'NASA took too long to answer. Try again shortly.']);
+    expect(await status(() => { throw new Error('network'); })).toEqual([502, "Could not reach NASA's servers. Try again shortly."]);
+    expect(await status(() => { throw Object.assign(new Error('slow'), { name: 'TimeoutError' }); })).toEqual([504, 'NASA took too long to answer. Try again shortly.']);
+  });
+  test('a dropped connection or a NASA server error is retried once', async () => {
+    let calls = 0;
+    const flaky = () => { calls++; if (calls === 1) throw new Error('reset'); return new Response(fixture('apod.json')); };
+    expect((await setup(flaky).get('/apod')).status).toBe(200); expect(calls).toBe(2);
+    calls = 0;
+    const busy = () => { calls++; return calls === 1 ? new Response('busy', { status: 503 }) : new Response(fixture('apod.json')); };
+    expect((await setup(busy).get('/apod')).status).toBe(200); expect(calls).toBe(2);
+  });
+  test('NASA is asked with a User-Agent and a timeout', async () => {
+    let init: Init | undefined;
+    await setup((_u: string, i?: Init) => { init = i; return new Response(fixture('apod.json')); }).get('/apod');
+    expect(init?.headers?.['user-agent']).toMatch(/^AstroNotes\//); expect(init?.signal).toBeDefined();
   });
   test('hostile content from NASA comes out cleaned', async () => {
     const evil = { ...JSON.parse(fixture('apod.json')), url: 'javascript:alert(1)', hdurl: 'https://evil.example/x.jpg' };

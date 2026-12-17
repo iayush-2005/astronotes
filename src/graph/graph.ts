@@ -53,8 +53,8 @@ export class GraphView {
     this.tip = root.querySelector('.graph-tip')!;
     this.list = root.querySelector('.graph-list ul')!;
     this.bar = root.querySelector('.graph-bar')!;
-    const css = getComputedStyle(document.documentElement), v = (n: string, d: string) => css.getPropertyValue(n).trim() || d;
-    this.colors = { bg: v('--sky', this.colors.bg), ink: v('--ink', this.colors.ink), mute: v('--mute', this.colors.mute), line: v('--line', this.colors.line), accent: v('--accent', this.colors.accent), ice: v('--ice', this.colors.ice), ok: v('--ok', this.colors.ok) };
+    this.readColors();
+    document.addEventListener('astronotes:theme', () => { this.readColors(); this.dirty = true; this.kick(); });
     this.bind();
     this.ro = new ResizeObserver(() => { this.dirty = true; this.kick(); });
     this.ro.observe(this.canvas);
@@ -158,7 +158,7 @@ export class GraphView {
       const text = n.label.length > 32 ? n.label.slice(0, 31) + '…' : n.label;
       ctx.globalAlpha = lit && !lit.has(i) ? 0.3 : 1;
       ctx.lineWidth = 3; ctx.strokeStyle = c.bg; ctx.strokeText(text, sx, sy);
-      ctx.fillStyle = n === this.hover ? c.ink : n.kind === 'missing' ? c.mute : '#c9cfdc'; ctx.fillText(text, sx, sy);
+      ctx.fillStyle = n === this.hover ? c.ink : n.kind === 'missing' ? c.mute : c.ink; ctx.fillText(text, sx, sy);
     });
     ctx.globalAlpha = 1;
     this.canvas.dataset.zoom = this.k.toFixed(3);
@@ -187,6 +187,12 @@ export class GraphView {
     else if (n.kind === 'missing') this.hooks.openMissing(n.label);
     else this.hooks.openTag(n.label.slice(1));
   }
+  /** The graph follows the colour theme: background, labels and dots come from the CSS variables. */
+  private readColors(): void {
+    const css = getComputedStyle(document.documentElement), v = (n: string, d: string) => css.getPropertyValue(n).trim() || d;
+    this.colors = { bg: v('--graph-bg', this.colors.bg), ink: v('--ink', this.colors.ink), mute: v('--mute', this.colors.mute), line: v('--line', this.colors.line), accent: v('--accent', this.colors.accent), ice: v('--ice', this.colors.ice), ok: v('--ok', this.colors.ok) };
+  }
+
   private bind() {
     const cv = this.canvas, local = (e: PointerEvent | WheelEvent | MouseEvent) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     cv.addEventListener('pointerdown', e => {

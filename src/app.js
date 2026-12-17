@@ -287,10 +287,10 @@ function renderPane() {
   if (bodyEd) { bodyEd.destroy(); bodyEd = null; }
   const n = notes.find(x => x.id === sel), pane = $('#pane');
   if (editing) return renderEditor(pane);
-  if (!n) { pane.innerHTML = `<div class="empty"><h2 style="color:var(--ink)">No note selected</h2><p>Pick a note on the left or start a new one.</p><button class="btn primary" data-act="new">New note</button></div>`; return; }
+  if (!n) { pane.innerHTML = `<div class="empty"><h2 style="color:var(--ink)">No note selected</h2><p>Pick a note on the left or start a new one.</p><button class="btn primary" data-act="new" aria-keyshortcuts="N">New note <kbd aria-hidden="true">N</kbd></button></div>`; return; }
   const out = linksOf(n.body).length, back = notes.filter(x => x.id !== n.id && linksOf(x.body).includes(n.title.toLowerCase()));
   pane.innerHTML = `<article class="note">
-    <div class="note-head"><h1>${esc(n.title)}</h1><button class="btn" data-act="edit">Edit</button><button class="btn ghost danger" data-act="del">Delete</button></div>
+    <div class="note-head"><h1>${esc(n.title)}</h1><button class="btn alt" data-act="edit" aria-keyshortcuts="E">Edit <kbd aria-hidden="true">E</kbd></button><button class="btn ghost danger" data-act="del">Delete</button></div>
     <div class="meta">Edited ${esc(ago(n.updated))} · ${out} link${out === 1 ? '' : 's'} out · ${back.length} backlink${back.length === 1 ? '' : 's'}</div>
     <div class="md">${md(n.body)}</div>
     <section class="backlinks"><h2>Linked from</h2>${back.length ? `<ul>${back.map(b => `<li><a href="#" class="wl" data-note="${esc(b.title)}">${esc(b.title)}</a></li>`).join('')}</ul>` : '<p class="hint">No other note links here yet.</p>'}</section>
@@ -314,7 +314,7 @@ function renderEditor(pane) {
   const n = notes.find(x => x.id === sel);
   const draft = editing.draft || { title: n.title, body: n.body };
   pane.innerHTML = `<div class="note" style="max-width:none">
-    <div class="note-head"><input class="title-in" id="title" value="${esc(draft.title)}" aria-label="Title" style="flex:1 1 300px"><button class="btn primary" data-act="save">Save</button><button class="btn" data-act="cancel">Cancel</button><button class="btn" data-act="preview" aria-pressed="${showPreview}" title="Show the rendered note beside the editor">Preview</button></div>
+    <div class="note-head"><input class="title-in" id="title" value="${esc(draft.title)}" aria-label="Title" style="flex:1 1 300px"><button class="btn primary" data-act="save" aria-keyshortcuts="Control+S">Save <kbd aria-hidden="true">Ctrl S</kbd></button><button class="btn" data-act="cancel">Cancel</button><button class="btn" data-act="preview" aria-pressed="${showPreview}" title="Show the rendered note beside the editor">Preview</button></div>
     <p class="hint" style="margin-top:8px">Ctrl+S saves · Esc cancels · Ctrl+B bold · Ctrl+I italic · Ctrl+K link · type [[ to link a note, # for a tag · $math$ · {{orbit}} · {{chart:kepler}}</p>
     <div class="editor${showPreview ? ' with-preview' : ''}"><div class="bodyhost"><textarea id="body" spellcheck="true" aria-label="Note text in Markdown">${esc(draft.body)}</textarea></div><div class="preview md" id="preview" aria-label="Preview"${showPreview ? '' : ' hidden'}></div></div>
   </div>`;
@@ -425,6 +425,12 @@ document.addEventListener('keydown', e => {
   if (editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit(); }
   else if (editing && e.key === 'Escape' && !e.defaultPrevented) cancelEdit();   // Esc that closed a suggestion list doesn't also cancel
   else if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable && (dock || shown.has('notes'))) { e.preventDefault(); if (dock) dock.openPane('files'); $('#q').focus(); }
+  // Single-key shortcuts, shown as chips on their buttons: N new note, E edit the open note.
+  else if (!editing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable && !document.querySelector('dialog[open]')) {
+    const k = e.key.toLowerCase();
+    if (k === 'n') { e.preventDefault(); newNote(); }
+    else if (k === 'e' && sel && notes.some(x => x.id === sel)) { e.preventDefault(); if (dock) dock.openPane('note'); else goView('notes'); editing = {}; renderPane(); }
+  }
 });
 
 // Another tab saved: reload the notes so this tab never writes back a stale copy.
@@ -960,8 +966,8 @@ function commands() {
   const list = [
     { label: 'Open a note…', key: 'Ctrl+O', run: () => palette.open('notes') },
     { label: 'Search inside notes…', key: 'Ctrl+Shift+F', run: () => palette.open('search') },
-    { label: 'New note', run: () => createNote('') },
-    { label: 'Edit this note', when: () => !editing && n, run: () => { goView('notes'); editing = {}; renderPane(); } },
+    { label: 'New note', key: 'N', run: () => createNote('') },
+    { label: 'Edit this note', key: 'E', when: () => !editing && n, run: () => { goView('notes'); editing = {}; renderPane(); } },
     { label: 'Save note', key: 'Ctrl+S', when: () => editing, run: saveEdit },
     { label: 'Cancel editing', key: 'Esc', when: () => editing, run: cancelEdit },
     { label: 'Show or hide the preview beside the editor', when: () => editing, run: () => togglePreview($('[data-act=preview]')) },
@@ -978,6 +984,9 @@ function commands() {
     { label: 'Orbits: jump to today', run: () => { goView('orbits'); sim.jd = jdNow(); refreshInfo(true); } },
     ...PL.map(p => ({ label: `Orbits: select ${p.n}`, run: () => { goView('orbits'); pickPlanet(p.i); } })),
     { label: 'Reset the pane layout', when: () => dock, run: () => $('#resetlayout').click() },
+    { label: 'Theme: dark', run: () => $('[data-theme-set=dark]').click() },
+    { label: 'Theme: light', run: () => $('[data-theme-set=light]').click() },
+    { label: 'Theme: match the system', run: () => $('[data-theme-set=system]').click() },
     { label: 'Open a notes folder (each note as a .md file)…', when: () => canFolder && vaultView.state === 'off', run: () => vaultAction('open') },
     { label: 'Reconnect the notes folder', when: () => vaultView.state === 'needs-permission', run: () => vaultAction('reconnect') },
     { label: 'Check the notes folder for changes', when: () => vaultView.state === 'ready' || vaultView.state === 'error', run: () => vaultAction('check') },
@@ -1030,6 +1039,8 @@ document.addEventListener('keydown', e => {
   if (palette.isOpen && palette.mode === mode) palette.close(); else palette.open(mode);
 });
 $('#palbtn').addEventListener('click', () => palette.open('notes'));
+// Charts on panels take their colours from the theme: redraw them when it changes.
+document.addEventListener('astronotes:theme', () => dispatchEvent(new Event('resize')));
 $('#palbtn kbd').textContent = keyName('Ctrl+O').replace('+', ' ');
 
 /* ---------- start ---------- */

@@ -1,10 +1,10 @@
 /* Pane layout (wide screens only). Dockview's own stylesheet comes first; this recolours its
    Abyss theme to AstroNotes' palette and fits the existing sections into panes. */
 html.dock, html.dock body { height: 100%; }
-html.dock body { display: flex; flex-direction: column; overflow: hidden; }
-html.dock header.top { position: static; flex: none; }
+html.dock body { height: 100vh; overflow: hidden; }
+html.dock header.top { position: static; }
 html.dock main { display: none; }
-#dock { flex: 1 1 auto; min-height: 0; }
+#dock { height: 100vh; min-height: 0; }
 
 .astro-dock {
   --dv-color-abyss-dark: var(--bg);
@@ -21,22 +21,22 @@ html.dock main { display: none; }
   --dv-inactivegroup-hiddenpanel-tab-background-color: var(--panel);
   --dv-activegroup-visiblepanel-tab-color: var(--ink);
   --dv-activegroup-hiddenpanel-tab-color: var(--mute);
-  --dv-inactivegroup-visiblepanel-tab-color: #c9cfdc;
+  --dv-inactivegroup-visiblepanel-tab-color: var(--ink);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--mute);
   --dv-tab-divider-color: var(--line);
   --dv-separator-border: var(--line);
   --dv-sash-color: transparent;
-  --dv-active-sash-color: var(--ice);
-  --dv-drag-over-background-color: #7cc8ff2e;
-  --dv-drag-over-border-color: var(--ice);
-  --dv-icon-hover-background-color: #ffffff14;
+  --dv-active-sash-color: var(--accent);
+  --dv-drag-over-background-color: color-mix(in srgb,var(--ice) 18%,transparent);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-icon-hover-background-color: color-mix(in srgb,var(--ink) 8%,transparent);
   --dv-tabs-container-scrollbar-color: var(--line);
-  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: var(--sans);
 }
 /* The focused group's visible tab gets a coral underline, like the header's current section. */
 .astro-dock .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab { box-shadow: inset 0 -2px 0 var(--accent); }
 .astro-dock .dv-tab { padding: 0 6px 0 14px; display: flex; align-items: center; }
-.astro-dock .dv-default-tab-action { min-width: 28px; min-height: 28px; border-radius: 6px; }
+.astro-dock .dv-default-tab-action { min-width: 28px; min-height: 28px; border-radius:3px; }
 
 /* Each pane is a scroll container and a size container, so sections adapt to the pane's width. */
 .pane-host { height: 100%; overflow: auto; container-type: inline-size; background: var(--bg); }

@@ -5,7 +5,7 @@ import { createDockview, themeAbyss, type DockviewApi, type IDockviewPanel } fro
 import 'dockview/dist/styles/dockview.css';
 import './dock.css';
 import { store } from '../lib/util';
-import { PANES, PANES_FOR_VIEW, LAYOUT_KEY, defaultLayout, sanitizeLayout, isPaneId, type PaneId, type ViewId } from '../lib/layout-state';
+import { PANES, PANES_FOR_VIEW, LAYOUT_KEY, defaultLayout, astroWidth, sanitizeLayout, isPaneId, type PaneId, type ViewId } from '../lib/layout-state';
 
 export interface DockHooks {
   /** The element each pane shows. */
@@ -151,12 +151,13 @@ export function mountDock(root: HTMLElement, hooks: DockHooks): DockController {
       // Reopen next to where it usually lives: Files to the left of the note, the rest beside the note.
       const anchor = api.getPanel('note') ?? api.panels[0];
       if (!anchor) { add(id); }
-      else if (id === 'files') add(id, { referencePanel: anchor.id, direction: 'left' }, { initialWidth: 280 });
+      else if (id === 'files') add(id, { referencePanel: anchor.id, direction: 'left' }, { initialWidth: 300 });
       else if (id === 'note') add(id, { referencePanel: anchor.id, direction: 'right' });
       else if (id === 'graph') add(id, { referencePanel: anchor.id, direction: 'within' });
       else {
         const sibling = (['orbits', 'live', 'sky', 'asteroids'] as const).filter(x => x !== id).map(x => api.getPanel(x)).find(Boolean);
-        add(id, sibling ? { referencePanel: sibling.id, direction: 'within' } : { referencePanel: anchor.id, direction: 'right' });
+        if (sibling) add(id, { referencePanel: sibling.id, direction: 'within' });
+        else add(id, { referencePanel: anchor.id, direction: 'right' }, { initialWidth: astroWidth(root.clientWidth) });
       }
       panel = api.getPanel(id);
     }

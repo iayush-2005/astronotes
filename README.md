@@ -126,8 +126,12 @@ See `qa/accuracy/README.md` to re-run the accuracy validation.
 4. **Navigation** — quick switcher, command palette, full-text search. *(done)*
 5. **Graph view** of linked notes. *(done)*
 6. **Vault folder** — notes as real `.md` files on disk (File System Access API). *(done)*
-7. **Astro tools as panes**, NASA data through a Cloudflare Worker that holds the key. *(this milestone)*
-8. **Release v2.0.**
+7. **Astro tools as panes**, NASA data through a Cloudflare Worker that holds the key. *(done)*
+8. **Notes-first redesign** — a sidebar, light / dark / system themes, a serif for titles and monospace labels, single-key shortcuts (**N** new note, **E** edit). Astronomy moves to a side section that opens from the sidebar. *(this milestone)*
+9. **Managing notes** — folders, pinned notes, sorting, backlinks panel, daily notes, templates.
+10. **Auto-sort** — new notes land in an Inbox; an on-device algorithm suggests a folder and tags.
+11. **AI search** — a small model running in the browser finds notes by meaning. Free and private.
+12. **Release v2.0.**
 
 Libraries are added through npm only, so the licence check covers them. Code from copyleft (GPL/AGPL) projects is never copied in.
 

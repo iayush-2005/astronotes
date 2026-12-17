@@ -424,14 +424,47 @@ async def main():
                 over = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
                 record('Responsive', f'No sideways scrolling, {view} view, {tag}', over <= 0, f'{over}px overflow')
             await ctx.close()
+        # ---------- themes (v2 milestone 8) ----------
+        for (w, h, tag) in [(1400, 900, 'desktop'), (390, 844, 'phone')]:
+            ctx, page, errors = await fresh(b, w, h, init="localStorage.setItem('astronotes.theme', 'dark')")
+            issues = []
+            for view in ['notes', 'orbits', 'live', 'graph', 'nasa', 'editor']:
+                if view == 'editor':
+                    await page.evaluate("location.hash = '#notes'"); await page.wait_for_timeout(400)
+                    await page.click('#pane [data-act=edit]'); await page.wait_for_selector('.cm-editor', timeout=8000)
+                else: await page.evaluate(f"location.hash = '#{view}'")
+                await page.wait_for_timeout(800)
+                issues += [f"{view}:{x['id']}:{x['sample']}" for x in await axe_serious(page)]
+            record('Accessibility', f'axe WCAG 2.2 AA in the dark theme, every section and the editor, {tag}', not issues, '; '.join(issues)[:300] or 'no violations')
+            await ctx.close()
+        ctx, page, errors = await fresh(b)
+        first = await page.evaluate("document.documentElement.dataset.theme")
+        await page.click('[data-theme-set=dark]'); dark = await page.evaluate("[document.documentElement.dataset.theme, localStorage.getItem('astronotes.theme')]")
+        await page.reload(); await page.wait_for_timeout(500); kept = await page.evaluate("document.documentElement.dataset.theme")
+        await page.click('[data-theme-set=system]'); back = await page.evaluate("[document.documentElement.dataset.theme, localStorage.getItem('astronotes.theme')]")
+        pressed = await page.evaluate("[...document.querySelectorAll('[data-theme-set]')].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.themeSet)")
+        record('Themes', 'Theme switch: System follows the device, Dark is remembered after a reload, back to System',
+               first == 'light' and dark == ['dark', 'dark'] and kept == 'dark' and back == ['light', None] and pressed == ['system'] and not errors, f'{first} {dark} {kept} {back} {pressed}')
+        await page.keyboard.press('n'); await page.wait_for_timeout(300)
+        new_ok = await page.is_visible('#title')
+        await page.keyboard.press('Escape'); await page.wait_for_timeout(200)
+        record('Themes', 'Keyboard: N starts a new note (outside text boxes)', new_ok)
+        await ctx.close()
+
         # ---------- pane layout (v2 milestone 2) ----------
         GROUPS = "[...document.querySelectorAll('.dv-groupview')].map(g => [...g.querySelectorAll('.dv-tab')].map(t => t.dataset.tabPanelId))"
-        DEFAULT = [['files'], ['note', 'graph'], ['orbits', 'live', 'sky', 'asteroids']]
-        SPLIT = [['files'], ['note', 'graph'], ['orbits', 'sky', 'asteroids'], ['live']]
+        DEFAULT = [['files'], ['note', 'graph']]   # v2 milestone 8: notes first
+        ASTRO = [['files'], ['note', 'graph'], ['orbits', 'live', 'asteroids', 'sky']]
+        SPLIT = [['files'], ['note', 'graph'], ['orbits', 'asteroids', 'sky'], ['live']]
         ctx, page, errors = await fresh(b)
         reqs = []; page.on('request', lambda r: reqs.append(r.url))
         g = await page.evaluate(GROUPS)
-        record('Layout', 'Wide screen opens in panes: Files | Note (Graph behind) | Orbits (Live data, Sky today, Asteroids behind)', g == DEFAULT, json.dumps(g))
+        record('Layout', 'Wide screen opens notes first: Files | Note (Graph behind), no astronomy panes', g == DEFAULT, json.dumps(g))
+        for v in ['orbits', 'live', 'nasa']:
+            await page.click(f'nav.tabs a[data-view={v}]'); await page.wait_for_timeout(400)
+        g = await page.evaluate(GROUPS)
+        record('Layout', 'The sidebar opens the astronomy panes together, in one group on the right', g == ASTRO, json.dumps(g))
+        await page.click('.dv-tab[data-tab-panel-id=orbits]'); await page.wait_for_timeout(300)
         live = page.locator('.dv-tab[data-tab-panel-id=live]'); bb = await page.locator('.pane-host[data-pane=orbits]').bounding_box()
         await live.hover(); await page.mouse.down()
         await page.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.6, steps=8)
@@ -452,23 +485,27 @@ async def main():
         await page.click('#pane h1'); await page.keyboard.press('/'); await page.wait_for_timeout(400)
         back = 'files' in json.dumps(await page.evaluate(GROUPS)) and await page.evaluate('document.activeElement.id') == 'q'
         record('Layout', 'Delete closes the focused tab; the app keeps working; / brings Files back', closed and saved and back, f'closed={closed} saved={saved} back={back}')
+        await page.click('.dv-tab[data-tab-panel-id=orbits]'); await page.wait_for_timeout(200)   # the close button shows on the tab in front
         await page.locator('.dv-tab[data-tab-panel-id=orbits] .dv-default-tab-action').click(); await page.wait_for_timeout(300)
         await page.click('nav.tabs a[data-view=orbits]'); await page.wait_for_timeout(400)
         record('Layout', 'A header link reopens a closed pane and marks it current',
                'orbits' in json.dumps(await page.evaluate(GROUPS)) and await page.evaluate("document.querySelector('nav.tabs a[aria-current]')?.dataset.view") == 'orbits')
         await page.click('#resetlayout'); await page.wait_for_timeout(500)
         record('Layout', 'Reset layout restores the default arrangement', await page.evaluate(GROUPS) == DEFAULT)
+        await page.click('nav.tabs a[data-view=live]'); await page.wait_for_timeout(500)     # start the ISS feed...
+        await page.click('nav.tabs a[data-view=orbits]'); await page.wait_for_timeout(500)   # ...then hide it behind Orbits
         hidden = not await page.evaluate("document.querySelector('#pill')?.isConnected ?? false")
         await page.wait_for_timeout(5600)   # the ISS feed (started while Live data was visible) updates every 5 s
         await page.click('.dv-tab[data-tab-panel-id=live]'); await page.wait_for_timeout(300)
         record('Layout', 'A pane hidden behind another tab keeps updating without errors', hidden and not errors and 'Simulated' in await page.inner_text('#pilltext'), '; '.join(errors)[:160])
         bad = ['{"grid":{"root":{"type":"leaf","data":{"views":["evil"]}}},"panels":{"evil":{"id":"evil"}}}', 'not json', '"<img src=x onerror=window.__xss=1>"',
                json.dumps({'grid': {'root': {'type': 'leaf', 'data': {'views': ['note', 'note']}}}, 'panels': {'note': {'id': 'note'}}})]
-        survived = True
+        survived = True; seen = []
         for v in bad:
-            await page.evaluate("v => localStorage.setItem('astronotes.layout.v1', v)", v); await page.reload(); await page.wait_for_timeout(900)
-            survived = survived and await page.evaluate(GROUPS) == DEFAULT and not await page.evaluate('window.__xss')
-        record('Layout', 'A damaged or hostile saved layout is ignored; the default loads', survived)
+            await page.evaluate("v => { localStorage.setItem('astronotes.layout.v2', v); history.replaceState(null, '', location.pathname); }", v); await page.reload(); await page.wait_for_timeout(900)
+            g = await page.evaluate(GROUPS); seen.append(g)
+            survived = survived and g == DEFAULT and not await page.evaluate('window.__xss')
+        record('Layout', 'A damaged or hostile saved layout is ignored; the default loads', survived, '' if survived else json.dumps(seen)[:200])
         record('Layout', 'No script errors while arranging panes', not errors, '; '.join(errors)[:200])
         record('Layout', 'Wide screens load the pane code', any('/assets/dock-' in u for u in reqs))
         await ctx.close()
@@ -561,7 +598,7 @@ async def main():
         fake = FakeNasa()
         ctx, page, errors = await fresh(b, nasa=fake)
         early = await page.evaluate("performance.getEntriesByType('resource').some(e => e.name.includes('/assets/nasa-'))")
-        await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        await page.click('nav.tabs a[data-view=nasa]'); await page.wait_for_selector('#nasa-sky .nasa-title')   # notes first: NASA opens from the sidebar
         img = page.locator('#nasa-sky .nasa-pic img')
         loaded = await img.evaluate('i => i.complete && i.naturalWidth > 0')
         record('NASA', 'Sky today shows NASA\'s picture of the day: photo, title, credit and explanation (code loaded only now)',
@@ -600,12 +637,12 @@ async def main():
                any(f'start_date={prev_week}' in c for c in fake.calls) and await page.inner_text('#pane h1') == f'Asteroids passing Earth, week of {prev_week}'
                and await page.locator('#pane table tbody tr').count() == 8)
         before = len(fake.calls)
-        await page.reload(); await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        await page.reload(); await page.click('nav.tabs a[data-view=nasa]'); await page.wait_for_selector('#nasa-sky .nasa-title')
         await page.click('.dv-tab[data-tab-panel-id=asteroids]'); await page.wait_for_selector('#nasa-neo .neo-table')
         record('NASA', 'Answers are kept in the browser: coming back asks NASA again for nothing', len([c for c in fake.calls[before:] if 'api.nasa.gov' in c]) == 0)
         await page.evaluate("localStorage.removeItem('astronotes.nasa.cache')")
         fake.status = 429
-        await page.click('.dv-tab[data-tab-panel-id=sky]')
+        await page.click('nav.tabs a[data-view=nasa]')
         await page.click('[data-sky=prev]'); await page.wait_for_selector('#nasa-sky .nasa-err')
         limit_msg = await page.inner_text('#nasa-sky .nasa-err')
         fake.status = 200
@@ -619,14 +656,14 @@ async def main():
 
         fake = FakeNasa(); fake.hostile = True
         ctx, page, errors = await fresh(b, nasa=fake)
-        await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        await page.click('nav.tabs a[data-view=nasa]'); await page.wait_for_selector('#nasa-sky .nasa-title')
         bad = await page.locator('#nasa-sky img[src^="javascript"], #nasa-sky a[href^="javascript"], #nasa-sky script, #nasa-sky .nasa-title img').count()
         record('Security', 'XSS: hostile text and javascript: links from NASA are shown as text or dropped', bad == 0 and not await page.evaluate('window.__xss') and '<img' in await page.inner_text('#nasa-sky .nasa-title'), f'injected={bad}')
         await ctx.close()
 
         fake = FakeNasa()
         ctx, page, errors = await fresh(b, nasa=fake, init=f"window.ASTRONOTES_CONFIG = {{ googleClientId: '', nasaApi: '{WORKER}' }};")
-        await page.click('.dv-tab[data-tab-panel-id=sky]'); await page.wait_for_selector('#nasa-sky .nasa-title')
+        await page.click('nav.tabs a[data-view=nasa]'); await page.wait_for_selector('#nasa-sky .nasa-title')
         sky_src = await page.inner_text('#nasa-sky .nasa-src')
         await page.click('.dv-tab[data-tab-panel-id=asteroids]'); await page.wait_for_selector('#nasa-neo .neo-table')
         data_calls = [c for c in fake.calls if 'apod.nasa.gov/apod/image' not in c]

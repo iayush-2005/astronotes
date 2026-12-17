@@ -1,6 +1,9 @@
 import './styles.css';
 import { appLayout } from './app.js';
 import { DOCK_MIN_WIDTH } from './lib/layout-state';
+import { initTheme } from './lib/theme';
+
+initTheme();
 
 // Wide screens: load the pane layout (Dockview) on demand. Phones and narrow windows never
 // download it and keep the one-section-at-a-time layout. If loading fails, that layout stays.

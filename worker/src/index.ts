@@ -74,9 +74,15 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
   if (hit) return json(await hit.json(), 200, origin, ttl);
 
   let res: Response;
-  try { res = await deps.fetch(upstream, { signal: AbortSignal.timeout(9000), headers: { accept: 'application/json' } }); }
-  catch { return fail(504, 'NASA took too long to answer. Try again shortly.', origin); }
-  if (!res.ok) return upstreamError(res.status, origin);
+  try { res = await askNasa(deps, upstream); }
+  catch (e) {
+    const err = e as { name?: string; message?: string };
+    // Logged for `wrangler tail` and the dashboard's logs; the key is masked in case it appears.
+    console.error('NASA request failed:', err?.name, String(err?.message ?? '').replace(/api_key=[^&\s]+/g, 'api_key=***'));
+    return err?.name === 'TimeoutError' ? fail(504, 'NASA took too long to answer. Try again shortly.', origin)
+      : fail(502, "Could not reach NASA's servers. Try again shortly.", origin);
+  }
+  if (!res.ok) { console.error('NASA answered', res.status); return upstreamError(res.status, origin); }
   let data: unknown;
   try { data = normalize(await res.json()); } catch { data = null; }
   if (data === null || (Array.isArray(data) && data.length === 0 && path === '/apod')) return fail(502, 'NASA sent something unexpected.', origin);
@@ -85,6 +91,18 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
     if (deps.waitUntil) deps.waitUntil(put); else await put;
   }
   return json(data, 200, origin, ttl);
+}
+
+/** NASA's API is sometimes slow or drops a connection: wait up to 15 s, and try once more after a
+ *  network error or a 5xx answer. It identifies itself, as api.nasa.gov asks of programs. */
+const USER_AGENT = 'AstroNotes/2.0 (+https://github.com/iayush-2005/astronotes)';
+export const NASA_TIMEOUT_MS = 15_000;
+async function askNasa(deps: Deps, upstream: string): Promise<Response> {
+  const once = () => deps.fetch(upstream, { signal: AbortSignal.timeout(NASA_TIMEOUT_MS), headers: { accept: 'application/json', 'user-agent': USER_AGENT } });
+  let first: Response;
+  try { first = await once(); }
+  catch (e) { if ((e as { name?: string })?.name === 'TimeoutError') throw e; return once(); }
+  return first.status >= 500 ? once() : first;
 }
 
 interface Ctx { waitUntil(p: Promise<unknown>): void }

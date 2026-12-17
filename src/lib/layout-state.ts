@@ -23,7 +23,8 @@ export const isPaneId = (x: unknown): x is PaneId => typeof x === 'string' && (P
 /** Panes to open, in order, when the header link for a view is used. */
 export const PANES_FOR_VIEW: Record<ViewId, PaneId[]> = { notes: ['files', 'note'], orbits: ['orbits'], live: ['live'], graph: ['graph'], nasa: ['asteroids', 'sky'], sky: ['sky'], asteroids: ['asteroids'] };
 
-export const LAYOUT_KEY = 'astronotes.layout.v1';
+// v2 (milestone 8): the notes-first arrangement. Layouts saved by earlier versions are left behind.
+export const LAYOUT_KEY = 'astronotes.layout.v2';
 /** Layouts are small (a few KB); anything bigger is not ours. */
 export const MAX_LAYOUT_CHARS = 50_000;
 /** Below this width the app keeps one section at a time, as on phones. */
@@ -32,19 +33,20 @@ export const DOCK_MIN_WIDTH = 900;
 /** One step of the default arrangement: a pane, and where it goes relative to an earlier one. */
 export interface DefaultStep { id: PaneId; ref?: PaneId; direction?: 'left' | 'right' | 'above' | 'below' | 'within'; width?: number; inactive?: boolean }
 
-/** Files on the left, the note in the middle with Graph behind it, Orbits on the right with Live data, Sky today and Asteroids behind it. */
+/** Notes first: Files on the left, the note beside it with Graph behind. The astronomy panes
+ *  (Orbits, Live data, Sky today, Asteroids) open from the sidebar, in one group on the right. */
 export function defaultLayout(viewportWidth: number): DefaultStep[] {
-  const files = Math.round(Math.min(300, Math.max(240, viewportWidth * 0.2)));
-  const right = Math.round(Math.max(360, viewportWidth * 0.36));
+  const files = Math.round(Math.min(340, Math.max(260, viewportWidth * 0.24)));
   return [
     { id: 'note' },
     { id: 'files', ref: 'note', direction: 'left', width: files },
-    { id: 'orbits', ref: 'note', direction: 'right', width: right },
-    { id: 'live', ref: 'orbits', direction: 'within', inactive: true },
     { id: 'graph', ref: 'note', direction: 'within', inactive: true },
-    { id: 'sky', ref: 'orbits', direction: 'within', inactive: true },
-    { id: 'asteroids', ref: 'orbits', direction: 'within', inactive: true },
   ];
+}
+
+/** Width of the astronomy group when it first opens beside the note. */
+export function astroWidth(viewportWidth: number): number {
+  return Math.round(Math.max(360, viewportWidth * 0.38));
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);

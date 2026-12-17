@@ -8,7 +8,7 @@ checked automatically by `npm run licenses` on every pull request.
 | [Dockview](https://dockview.dev) 8.11.1 (`dockview-core`, plus the stylesheet from `dockview`) | Tabs and split panes on wide screens | MIT | npm, bundled by Vite into a file only wide screens download |
 | [CodeMirror 6](https://codemirror.net) (`@codemirror/*`, `@lezer/*`) | The note editor: Markdown parsing, suggestions, undo, list handling | MIT | npm, bundled by Vite into a file fetched when a note is edited |
 | [KaTeX](https://katex.org) 0.19.1 | Math rendering | MIT | jsDelivr CDN, pinned with SRI hashes |
-| [IBM Plex Sans / Mono](https://github.com/IBM/plex), [Sora](https://github.com/sora-xor/sora-font) | Fonts | SIL Open Font License 1.1 | Google Fonts |
+| [IBM Plex Serif / Sans / Mono](https://github.com/IBM/plex) | Fonts | SIL Open Font License 1.1 | Google Fonts |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) | Rust ↔ JavaScript bridge | MIT / Apache-2.0 | Rust crate, compiled into pkg/ |
 | JPL "Keplerian Elements for Approximate Positions of the Major Planets" | Orbital elements | Public domain (NASA/JPL) | Numbers in engine/src/lib.rs and src/lib/engine.ts |
 | NASA APIs: [APOD](https://api.nasa.gov) and [NeoWs](https://api.nasa.gov) (JPL close-approach data) | Sky today and Asteroids panes | US government data, public domain; individual APOD images may carry the photographer's copyright, which the pane shows | Fetched at run time, through the Worker or with NASA's demo key |

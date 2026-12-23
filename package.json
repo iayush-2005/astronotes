@@ -1,7 +1,7 @@
 {
   "name": "astronotes",
   "private": true,
-  "version": "2.0.0-m10",
+  "version": "2.0.0",
   "type": "module",
   "description": "Personal astronomy notebook: linked Markdown notes, orbit model, live space data.",
   "license": "MIT",
@@ -11,7 +11,9 @@
     "preview": "vite preview --port 8000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && node --test qa/sync_core.test.js",
-    "licenses": "node scripts/check-licenses.mjs"
+    "licenses": "node scripts/check-licenses.mjs",
+    "predev": "node scripts/copy-ort.mjs",
+    "prebuild": "node scripts/copy-ort.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -29,6 +31,7 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@huggingface/transformers": "^4.3.2",
     "@lezer/markdown": "^1.8.3",
     "dockview": "^8.11.1",
     "dockview-core": "^8.11.1"

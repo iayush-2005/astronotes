@@ -1,0 +1,338 @@
+{
+ "version": "1.0",
+ "truncation": null,
+ "padding": null,
+ "added_tokens": [
+  {
+   "id": 0,
+   "content": "[PAD]",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 1,
+   "content": "[UNK]",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 2,
+   "content": "[CLS]",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 3,
+   "content": "[SEP]",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 4,
+   "content": "[MASK]",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  }
+ ],
+ "normalizer": {
+  "type": "BertNormalizer",
+  "clean_text": true,
+  "handle_chinese_chars": true,
+  "strip_accents": null,
+  "lowercase": true
+ },
+ "pre_tokenizer": {
+  "type": "BertPreTokenizer"
+ },
+ "post_processor": {
+  "type": "TemplateProcessing",
+  "single": [
+   {
+    "SpecialToken": {
+     "id": "[CLS]",
+     "type_id": 0
+    }
+   },
+   {
+    "Sequence": {
+     "id": "A",
+     "type_id": 0
+    }
+   },
+   {
+    "SpecialToken": {
+     "id": "[SEP]",
+     "type_id": 0
+    }
+   }
+  ],
+  "pair": [
+   {
+    "SpecialToken": {
+     "id": "[CLS]",
+     "type_id": 0
+    }
+   },
+   {
+    "Sequence": {
+     "id": "A",
+     "type_id": 0
+    }
+   },
+   {
+    "SpecialToken": {
+     "id": "[SEP]",
+     "type_id": 0
+    }
+   },
+   {
+    "Sequence": {
+     "id": "B",
+     "type_id": 1
+    }
+   },
+   {
+    "SpecialToken": {
+     "id": "[SEP]",
+     "type_id": 1
+    }
+   }
+  ],
+  "special_tokens": {
+   "[CLS]": {
+    "id": "[CLS]",
+    "ids": [
+     2
+    ],
+    "tokens": [
+     "[CLS]"
+    ]
+   },
+   "[SEP]": {
+    "id": "[SEP]",
+    "ids": [
+     3
+    ],
+    "tokens": [
+     "[SEP]"
+    ]
+   }
+  }
+ },
+ "decoder": {
+  "type": "WordPiece",
+  "prefix": "##",
+  "cleanup": true
+ },
+ "model": {
+  "type": "WordPiece",
+  "unk_token": "[UNK]",
+  "continuing_subword_prefix": "##",
+  "max_input_chars_per_word": 100,
+  "vocab": {
+   "[PAD]": 0,
+   "[UNK]": 1,
+   "[CLS]": 2,
+   "[SEP]": 3,
+   "[MASK]": 4,
+   "a": 5,
+   "about": 6,
+   "and": 7,
+   "aperture": 8,
+   "are": 9,
+   "areas": 10,
+   "artemis": 11,
+   "astronaut": 12,
+   "astronauts": 13,
+   "atmosphere": 14,
+   "barlow": 15,
+   "binoculars": 16,
+   "bread": 17,
+   "buy": 18,
+   "capsule": 19,
+   "chandrayaan": 20,
+   "coffee": 21,
+   "collimate": 22,
+   "cook": 23,
+   "crew": 24,
+   "deimos": 25,
+   "dinner": 26,
+   "distance": 27,
+   "dobsonian": 28,
+   "dragon": 29,
+   "dust": 30,
+   "ellipse": 31,
+   "elliptical": 32,
+   "equal": 33,
+   "eyepiece": 34,
+   "eyepieces": 35,
+   "focal": 36,
+   "food": 37,
+   "for": 38,
+   "gaganyaan": 39,
+   "gas": 40,
+   "giant": 41,
+   "groceries": 42,
+   "harmonic": 43,
+   "has": 44,
+   "have": 45,
+   "in": 46,
+   "is": 47,
+   "isro": 48,
+   "iss": 49,
+   "it": 50,
+   "its": 51,
+   "jupiter": 52,
+   "kepler": 53,
+   "lander": 54,
+   "launch": 55,
+   "law": 56,
+   "laws": 57,
+   "lens": 58,
+   "lentils": 59,
+   "look": 60,
+   "magnification": 61,
+   "mars": 62,
+   "mercury": 63,
+   "mirror": 64,
+   "mission": 65,
+   "moon": 66,
+   "moons": 67,
+   "motion": 68,
+   "mount": 69,
+   "near": 70,
+   "neptune": 71,
+   "note": 72,
+   "notes": 73,
+   "of": 74,
+   "olympus": 75,
+   "on": 76,
+   "orbit": 77,
+   "orbits": 78,
+   "orion": 79,
+   "period": 80,
+   "phobos": 81,
+   "planet": 82,
+   "planets": 83,
+   "recipe": 84,
+   "red": 85,
+   "reflector": 86,
+   "rice": 87,
+   "rings": 88,
+   "rocket": 89,
+   "rocky": 90,
+   "rover": 91,
+   "saturn": 92,
+   "see": 93,
+   "shop": 94,
+   "soyuz": 95,
+   "space": 96,
+   "spacecraft": 97,
+   "spaceflight": 98,
+   "station": 99,
+   "storm": 100,
+   "sun": 101,
+   "telescope": 102,
+   "telescopes": 103,
+   "that": 104,
+   "the": 105,
+   "third": 106,
+   "this": 107,
+   "titan": 108,
+   "to": 109,
+   "uranus": 110,
+   "venus": 111,
+   "volcano": 112,
+   "was": 113,
+   "what": 114,
+   "which": 115,
+   "with": 116,
+   "##a": 117,
+   "##b": 118,
+   "##c": 119,
+   "##d": 120,
+   "##e": 121,
+   "##f": 122,
+   "##g": 123,
+   "##h": 124,
+   "##i": 125,
+   "##j": 126,
+   "##k": 127,
+   "##l": 128,
+   "##m": 129,
+   "##n": 130,
+   "##o": 131,
+   "##p": 132,
+   "##q": 133,
+   "##r": 134,
+   "##s": 135,
+   "##t": 136,
+   "##u": 137,
+   "##v": 138,
+   "##w": 139,
+   "##x": 140,
+   "##y": 141,
+   "##z": 142,
+   "##0": 143,
+   "##1": 144,
+   "##2": 145,
+   "##3": 146,
+   "##4": 147,
+   "##5": 148,
+   "##6": 149,
+   "##7": 150,
+   "##8": 151,
+   "##9": 152,
+   "b": 153,
+   "c": 154,
+   "d": 155,
+   "e": 156,
+   "f": 157,
+   "g": 158,
+   "h": 159,
+   "i": 160,
+   "j": 161,
+   "k": 162,
+   "l": 163,
+   "m": 164,
+   "n": 165,
+   "o": 166,
+   "p": 167,
+   "q": 168,
+   "r": 169,
+   "s": 170,
+   "t": 171,
+   "u": 172,
+   "v": 173,
+   "w": 174,
+   "x": 175,
+   "y": 176,
+   "z": 177,
+   "0": 178,
+   "1": 179,
+   "2": 180,
+   "3": 181,
+   "4": 182,
+   "5": 183,
+   "6": 184,
+   "7": 185,
+   "8": 186,
+   "9": 187
+  }
+ }
+}

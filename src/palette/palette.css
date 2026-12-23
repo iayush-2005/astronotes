@@ -29,3 +29,5 @@ dialog.palette::backdrop { background: color-mix(in srgb,#000 55%,transparent); 
 #palbtn svg { flex: none; }
 #palbtn kbd { font: 12px var(--mono); color: var(--mute); border: 1px solid var(--line); border-radius:3px; padding: 1px 5px; }
 @media (max-width: 560px) { #palbtn kbd, #palbtn .lbl { display: none; } }
+.pal-group { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--mute); padding: 12px 12px 4px; list-style: none; }
+.pal-why { color: var(--mute); font: 12px var(--mono); }

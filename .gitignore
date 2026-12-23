@@ -12,3 +12,9 @@ node_modules/
 dist/
 public/pkg/
 *.local
+
+# ONNX Runtime engine for AI search, copied from node_modules by scripts/copy-ort.mjs
+public/ort/
+
+# AI search check with the real model (make ai-check)
+.ai-cache/

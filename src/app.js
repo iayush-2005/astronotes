@@ -232,8 +232,10 @@ The Geminid meteor shower peaks around 13–14 December each year. Best after mi
   ];
   return S.map(([title, body], k) => ({ id: uid(), title, body, updated: t - k * h * 5, sample: true }));
 }
+let returning = false;   // notes saved by an earlier visit (for the one-time 2.0 message)
 {
   const saved = store.get(KEY, null);
+  returning = !!saved;
   notes = saved && Array.isArray(saved.notes) ? saved.notes.filter(n => n && typeof n.title === 'string' && typeof n.body === 'string') : samples();
   notes.forEach(n => { const f = normFolder(n.folder); if (f) n.folder = f; else delete n.folder; });
 }
@@ -241,6 +243,7 @@ function save() {
   const ok = store.set(KEY, { version: 1, notes });
   if (ok) scheduleSync();
   if (vault && !vaultApplying) vault.soon();         // and into the notes folder, if one is open
+  aiSoon();                                          // and into AI search, if it is on
   $('#storagewarn').hidden = ok;
   if (!ok) toast('Not saved: browser storage is off here, so changes vanish when you close the tab. Use Download backup.');
   return ok;
@@ -338,6 +341,7 @@ function renderPane() {
     ${isTemplate(n) ? `<p class="notice tpl">This is a template. <button class="btn sm" data-act="usetpl">New note from it</button></p>` : ''}
     <div class="md">${md(n.body)}</div>
     <section class="backlinks"><h2>Linked from</h2>${back.length ? `<ul>${back.map(b => `<li><a href="#" class="wl" data-note="${esc(b.title)}">${esc(b.title)}</a></li>`).join('')}</ul>` : '<p class="hint">No other note links here yet.</p>'}</section>
+    ${relatedHTML(n)}
     ${mentions.length ? `<section class="backlinks mentions"><h2>Mentioned in, not linked</h2><ul>${mentions.map(m => `<li><a href="#" class="wl" data-note="${esc(m.note.title)}">${esc(m.note.title)}</a> <button class="btn sm" data-act="linkmention" data-id="${esc(m.note.id)}" title="Turn the first mention into a link">Link</button><small>${esc(m.snippet)}</small></li>`).join('')}</ul></section>` : ''}
   </article>`;
   mountEmbeds(pane);
@@ -442,6 +446,68 @@ function newNote(title = '') {
   closedFolders.delete(INBOX.toLowerCase());
   sel = n.id; editing = { fresh: true }; renderSide(); renderPane();
   if (!title) $('#title').select();
+}
+/* ---------- AI search on the device (v2 milestone 11) ---------- */
+// Off until asked for: turning it on downloads a small language model once (from Hugging Face; the
+// engine comes from this site). Notes are read on the device; nothing typed is sent anywhere.
+let ai = null, aiStatus = null, aiTimer = 0;
+const aiOn = () => store.get('astronotes.ai', 'off') === 'on';
+function aiSoon() { if (!ai) return; clearTimeout(aiTimer); aiTimer = setTimeout(() => ai && ai.sync(notes), 1200); }
+async function startAi() {
+  if (ai) return;
+  aiStatus = { state: 'loading', loaded: 0, total: 0, done: 0, todo: 0 }; renderAiBox();
+  try {
+    const { AiSearch } = await import('./ai/ai');
+    ai = new AiSearch(st => { const was = aiStatus?.state; aiStatus = st; renderAiBox(); if (st.state === 'ready' && was !== 'ready' && !editing) renderPane(); },
+      new URL('./', location.href).href);
+    ai.sync(notes);
+  } catch (e) { aiStatus = { state: 'error', error: 'AI search could not load: ' + (e?.message || e) }; renderAiBox(); }
+}
+function enableAi() {
+  if (!confirm('Turn on AI search?\n\nIt finds notes by meaning (search “red planet”, get Mars). It downloads a small language model (about 23 MB, from Hugging Face) and its engine (about 26 MB, from this site) once; after that it works offline.\n\nYour notes are read on this device and never sent anywhere.')) return;
+  store.set('astronotes.ai', 'on'); startAi(); toast('AI search is getting ready. The first time takes a minute or two.');
+}
+function disableAi(forget = false) {
+  store.set('astronotes.ai', 'off'); ai?.stop(); ai = null; aiStatus = null; renderAiBox(); if (!editing) renderPane();
+  if (forget) import('./ai/ai').then(m => m.forgetAi()).then(() => toast('AI search is off, and the model and its data are removed from this browser.'));
+  else toast('AI search is off. The model stays downloaded, so turning it back on is quick.');
+}
+function renderAiBox() {
+  const box = $('#aibox'); if (!box) return;
+  const st = aiStatus, mb = x => (x / 1048576).toFixed(0);
+  let title, detail, btns;
+  const off = `<button class="btn sm ghost" data-ai="off">Turn off</button>`;
+  if (!st) { title = 'AI search: off'; detail = 'Find notes by meaning, not only by their words. Runs on this device; downloads a small model once.'; btns = `<button class="btn sm" data-ai="on">Turn on…</button>`; }
+  else if (st.state === 'error') { title = 'AI search: could not start'; detail = esc(st.error || 'Unknown error.'); btns = `<button class="btn sm" data-ai="retry">Try again</button>${off}`; }
+  else if (st.state === 'loading') { title = 'AI search: getting ready'; detail = st.total ? `Downloading the model: ${mb(st.loaded)} of ${mb(st.total)} MB…` : 'Starting…'; btns = off; }
+  else if (st.state === 'indexing' && st.todo) { title = 'AI search: reading your notes'; detail = `${st.done} of ${st.todo} passages…`; btns = off; }
+  else { title = 'AI search: on'; detail = `${ai?.count ?? 0} notes understood. Ctrl+Shift+F also searches by meaning.`; btns = `${off}<button class="btn sm ghost" data-ai="forget">Turn off and remove</button>`; }
+  box.innerHTML = `<div class="st ${st?.state === 'ready' ? 'ok' : st?.state === 'error' ? 'warn' : st ? 'busy' : ''}"><i aria-hidden="true"></i><b>${title}</b></div><small>${detail}</small><div class="acts">${btns}</div>`;
+}
+$('#aibox')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-ai]'); if (!b) return;
+  ({ on: enableAi, off: () => disableAi(false), forget: () => disableAi(true), retry: () => { ai?.stop(); ai = null; startAi(); } })[b.dataset.ai]?.();
+});
+/** "By meaning" results for the search palette, below the word matches. */
+async function meaningResults(q, shown) {
+  const words = parseQuery(q).terms;
+  if (!ai) return aiOn() || shown.length ? [] : [{ group: 'AI search', label: 'Turn on AI search to find notes by meaning…', hint: 'on this device', run: enableAi }];
+  if (aiStatus?.state === 'error') return [];
+  if (aiStatus?.state !== 'ready') return [{ group: 'By meaning', label: 'AI search is still getting ready…', hint: aiStatus?.todo ? `${aiStatus.done}/${aiStatus.todo}` : '', run: () => {} }];
+  const hits = searchNotes(notes.map(x => ({ ...x, tags: tagsOf(x.body) })), q);
+  const keyword = new Map(hits.map(h => [h.id, Math.min(1, h.count / 3)])), already = new Set(hits.map(h => h.id));
+  const found = await ai.search(q, keyword);
+  return found.filter(h => !already.has(h.id)).slice(0, 8).map(h => {
+    const n = notes.find(x => x.id === h.id); if (!n) return null;
+    const body = h.passage.slice(h.passage.indexOf('\n') + 1).replace(/\s+/g, ' ').trim();
+    return { group: 'By meaning', label: n.title, hint: 'related', snippets: body ? [{ text: body.slice(0, 140), ranges: [], lead: false, tail: body.length > 140 }] : [], run: () => openNote(n.id, words) };
+  }).filter(Boolean);
+}
+function relatedHTML(n) {
+  if (!ai || aiStatus?.state !== 'ready') return '';
+  const linked = new Set([...linksOf(n.body), ...notes.filter(x => linksOf(x.body).includes(n.title.toLowerCase())).map(x => x.title.toLowerCase())]);
+  const rel = ai.related(n.id).map(r => notes.find(x => x.id === r.id)).filter(x => x && !linked.has(x.title.toLowerCase())).slice(0, 5);
+  return rel.length ? `<section class="backlinks related"><h2>Related by meaning</h2><ul>${rel.map(x => `<li><a href="#" class="wl" data-note="${esc(x.title)}">${esc(x.title)}</a></li>`).join('')}</ul></section>` : '';
 }
 /* ---------- organising: folders, pins, daily notes, templates ---------- */
 function setSort(k) { sortBy = k; store.set('astronotes.sort', k); renderSide(); }
@@ -1153,6 +1219,8 @@ function commands() {
       ...foldersNow().filter(f => f.toLowerCase() !== (n.folder || '').toLowerCase()).map(f => ({ label: `Move this note to: ${f}`, run: () => moveNote(n.id, f) })),
       { label: 'Move this note to a new folder…', run: () => newFolder(n.id) }] : []),
     { label: 'New folder…', run: () => newFolder() },
+    ...(ai ? [{ label: 'AI search: turn off', run: () => disableAi(false) }, { label: 'AI search: turn off and remove the model', run: () => disableAi(true) }]
+      : [{ label: 'AI search: turn on (find notes by meaning)…', run: enableAi }]),
     { label: 'Sort the Inbox: file notes that clearly match a folder', run: sortInbox },
     { label: autoFile ? 'Auto-filing: turn off' : 'Auto-filing: turn on', run: () => setAutoFile(!autoFile) },
     ...foldersNow().flatMap(f => [{ label: `Rename folder: ${f}…`, run: () => renameFolderAction(f) }, { label: `Delete folder: ${f}…`, run: () => deleteFolderAction(f) }]),
@@ -1209,6 +1277,7 @@ const palette = createPalette({
   search: {
     label: 'Search text', placeholder: 'Search inside notes',
     empty: q => q.trim() ? 'No note contains all of that.' : 'Type words to find, "a phrase", or a #tag.',
+    more: (q, shown) => meaningResults(q, shown),
     items: q => {
       const words = parseQuery(q).terms;
       return searchNotes(notes.map(x => ({ ...x, tags: tagsOf(x.body) })), q).map(h => ({
@@ -1252,4 +1321,15 @@ $('#palbtn kbd').textContent = keyName('Ctrl+O').replace('+', ' ');
   const KX = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/';
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = KX + 'katex.min.css'; css.integrity = 'sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG'; css.crossOrigin = 'anonymous'; document.head.appendChild(css);
   loadScript(KX + 'katex.min.js', 'sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE').then(() => { if (!editing) renderPane(); else if (showPreview) renderPreview(); }).catch(() => {});
+}
+
+// AI search turns itself back on at the next visit (the model is already in the browser), once the page is idle.
+renderAiBox();
+if (aiOn()) setTimeout(startAi, 1500);
+
+// Once, for people who used AstroNotes before 2.0: what changed. New visitors only get the version noted.
+const WHATS_NEW = 'https://github.com/iayush-2005/astronotes/blob/main/docs/whats-new-2.0.md';
+if (store.get('astronotes.seen', '') !== '2.0') {
+  if (returning) setTimeout(() => toast('AstroNotes 2.0: folders, auto-sort and AI search.', "What's new", () => window.open(WHATS_NEW, '_blank', 'noopener')), 1200);
+  store.set('astronotes.seen', '2.0');
 }

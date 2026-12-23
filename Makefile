@@ -7,7 +7,7 @@ WB_VERSION := $(shell grep -A1 'name = "wasm-bindgen"$$' engine/Cargo.lock | gre
 MSG        ?= Update AstroNotes
 PYABS      := $(if $(filter /%,$(PY)),$(PY),$(if $(findstring /,$(PY)),$(CURDIR)/$(PY),$(PY)))
 
-.PHONY: help setup install dev wasm build serve test typecheck licenses fixture qa-assets qa check accuracy pages deploy pr url clean worker-install worker-dev worker-check worker-deploy worker-key
+.PHONY: release ai-check help setup install dev wasm build serve test typecheck licenses fixture qa-assets qa check accuracy pages deploy pr url clean worker-install worker-dev worker-check worker-deploy worker-key
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -46,7 +46,7 @@ serve: build ## Build, then serve dist/ at http://localhost:8000 exactly as it w
 typecheck: node_modules ## TypeScript type check
 	npm run typecheck
 
-licenses: node_modules ## Fail if a shipped package is not permissively licensed
+licenses: build ## Fail if a package in the built site is not permissively licensed
 	npm run licenses
 
 fixture: ## Regenerate the Rust↔TypeScript parity fixture after changing the engine
@@ -63,10 +63,10 @@ qa-assets:
 	@test -f $(QA_DIR)/axe/package/axe.min.js || (cd $(QA_DIR) && npm pack -q axe-core@4.14.1 && mkdir -p axe && tar xzf axe-core-4.14.1.tgz -C axe)
 	@test -f $(QA_DIR)/k19/package/dist/katex.min.js || (cd $(QA_DIR) && npm pack -q katex@0.19.1 && mkdir -p k19 && tar xzf katex-0.19.1.tgz -C k19)
 
-qa: qa-assets build ## Run the 155-check browser QA suite against dist/
+qa: qa-assets build ## Run the browser QA suite against dist/
 	$(PY) qa/qa_suite.py $(QA_DIR)/k19/package/dist $(QA_DIR)/axe/package/axe.min.js
 
-check: typecheck licenses test qa ## Everything CI runs before a deploy
+check: typecheck test licenses qa ## Everything CI runs before a deploy
 
 accuracy: ## Re-run the accuracy validation (about a minute)
 	mkdir -p qa/accuracy/data
@@ -114,3 +114,18 @@ url: ## Print the live site address
 
 clean: ## Remove build output
 	rm -rf dist public/pkg pkg engine/target $(QA_DIR) qa/accuracy/data
+
+# AI search with the real model (all-MiniLM-L6-v2): downloads ~23 MB from Hugging Face once into .ai-cache/,
+# then checks that questions in plain words find the right notes, and prints every score.
+ai-check:
+	npx vitest run --config vitest.ai.config.ts --silent=false
+
+# After the v2.0 pull request is merged: tag main and publish the GitHub release, with the notes
+# from docs/whats-new-2.0.md. Refuses to run off main, with local changes, or if the tag exists.
+VERSION := $(shell node -p "require('./package.json').version")
+release: ## Publish GitHub release v$(VERSION) from main (after merging)
+	@test "$$(git branch --show-current)" = main || { echo "Switch to main first: git switch main && git pull"; exit 1; }
+	@git fetch -q origin && test -z "$$(git status --porcelain)" && test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || { echo "main must be clean and up to date: git pull"; exit 1; }
+	@! git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null || { echo "v$(VERSION) is already tagged."; exit 1; }
+	gh release create "v$(VERSION)" --target main --title "AstroNotes $(VERSION)" --notes-file docs/whats-new-2.0.md --latest
+	@echo "Released: https://github.com/iayush-2005/astronotes/releases/tag/v$(VERSION)"

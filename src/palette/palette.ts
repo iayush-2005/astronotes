@@ -13,9 +13,14 @@ export interface PaletteItem {
   hint?: string;           // shown on the right: a shortcut, or when the note was edited
   snippets?: Snippet[];    // search mode: matching lines
   create?: boolean;        // the "new note" item, which Shift+Enter also picks
+  group?: string;          // a heading shown above the first item of a group, e.g. "By meaning"
   run(): void;
 }
-export interface PaletteSource { label: string; placeholder: string; empty: (query: string) => string; items(query: string): PaletteItem[] }
+export interface PaletteSource {
+  label: string; placeholder: string; empty: (query: string) => string; items(query: string): PaletteItem[];
+  /** More results that take a moment (AI search); added below the first ones when they arrive. */
+  more?(query: string, shown: PaletteItem[]): Promise<PaletteItem[]>;
+}
 export interface Palette { open(mode: Mode, query?: string): void; close(): void; readonly isOpen: boolean; readonly mode: Mode }
 
 const MODES: Mode[] = ['notes', 'commands', 'search'];
@@ -41,11 +46,12 @@ export function createPalette(sources: Record<Mode, PaletteSource>): Palette {
   const foot = dlg.querySelector<HTMLElement>('.pal-foot')!;
   const status = dlg.querySelector<HTMLElement>('.pal-sr')!;
 
-  let mode: Mode = 'notes', items: PaletteItem[] = [], active = 0, returnTo: HTMLElement | null = null, statusTimer = 0;
+  let mode: Mode = 'notes', items: PaletteItem[] = [], active = 0, returnTo: HTMLElement | null = null, statusTimer = 0, asked = 0;
 
   const option = (it: PaletteItem, i: number) => {
     const snips = (it.snippets ?? []).map(s => `<span class="pal-snip">${s.lead ? '…' : ''}${markup(s.text, s.ranges, esc)}${s.tail ? '…' : ''}</span>`).join('');
-    return `<li id="pal-opt-${i}" role="option" aria-selected="${i === active}" class="${it.create ? 'pal-create' : ''}" data-i="${i}">
+    const head = it.group && (i === 0 || items[i - 1].group !== it.group) ? `<li class="pal-group" role="presentation">${esc(it.group)}</li>` : '';
+    return `${head}<li id="pal-opt-${i}" role="option" aria-selected="${i === active}" class="${it.create ? 'pal-create' : ''}" data-i="${i}">
       <span class="pal-row"><span class="pal-label">${markup(it.label, it.ranges ?? [], esc)}</span>${it.hint ? `<span class="pal-hint">${esc(it.hint)}</span>` : ''}</span>${snips}</li>`;
   };
   const highlight = (i: number) => {
@@ -56,11 +62,19 @@ export function createPalette(sources: Record<Mode, PaletteSource>): Palette {
     list.querySelector(`#pal-opt-${active}`)?.scrollIntoView({ block: 'nearest' });
   };
   const render = () => {
-    const q = input.value;
-    items = sources[mode].items(q);
+    const q = input.value, src = sources[mode], ask = ++asked;
+    items = src.items(q);
     active = 0;
-    list.innerHTML = items.length ? items.map(option).join('') : `<li class="pal-empty" role="presentation">${esc(sources[mode].empty(q))}</li>`;
+    list.innerHTML = items.length ? items.map(option).join('') : `<li class="pal-empty" role="presentation">${esc(src.empty(q))}</li>`;
     highlight(0);
+    if (src.more && q.trim()) {
+      src.more(q, items).then(extra => {
+        if (ask !== asked || !dlg.open || !extra.length) return;      // typed on, or closed: drop late answers
+        const keep = active; items = items.concat(extra);
+        list.innerHTML = items.map(option).join(''); highlight(keep);
+        status.textContent = `${items.length} result${items.length === 1 ? '' : 's'}`;
+      }).catch(() => {});
+    }
     // Say how many results there are, after typing pauses, so screen readers aren't flooded.
     clearTimeout(statusTimer);
     statusTimer = window.setTimeout(() => { status.textContent = items.length ? `${items.length} result${items.length === 1 ? '' : 's'}` : sources[mode].empty(q); }, 350);

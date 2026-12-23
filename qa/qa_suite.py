@@ -17,6 +17,7 @@ if not (DIST / 'index.html').exists():
 # Serve dist/ over HTTP on a free port, like GitHub Pages does.
 import functools, http.server, threading
 _handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(DIST))
+http.server.SimpleHTTPRequestHandler.extensions_map.update({'.mjs': 'text/javascript', '.wasm': 'application/wasm'})
 _handler.func.log_message = lambda *a: None
 _server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _handler)
 threading.Thread(target=_server.serve_forever, daemon=True).start()
@@ -143,10 +144,24 @@ class FakeNasa:
 
 TEST_CONFIG = "window.ASTRONOTES_CONFIG = window.ASTRONOTES_CONFIG || { googleClientId: '', nasaApi: '' };"
 
+class FakeHF:
+    """Stands in for huggingface.co: serves the test model (qa/make_test_model.py) or plays "down"."""
+    MODEL = pathlib.Path(__file__).resolve().parent / 'fixtures' / 'ai-model'
+    def __init__(self, down=False): self.down, self.requests = down, []
+    async def handle(self, route):
+        r = route.request; self.requests.append((r.method, r.url, r.post_data))
+        if self.down: return await route.fulfill(status=503, body='down')
+        f = self.MODEL / r.url.split('/resolve/main/')[-1].split('?')[0]
+        if '/Xenova/all-MiniLM-L6-v2/resolve/main/' in r.url and f.is_file():
+            return await route.fulfill(path=str(f), content_type='application/json' if f.suffix == '.json' else 'application/octet-stream')
+        return await route.fulfill(status=404, body='not found')
+
 async def routes(page, iss='block', drive=None, nasa=None):
     nasa = nasa or FakeNasa()
     async def handle(route):
         url = route.request.url
+        if url.startswith('https://huggingface.co/'):
+            return await route.fallback()          # the AI model: answered by FakeHF on the context (workers fetch it too)
         if url.startswith(('https://api.nasa.gov/', WORKER, 'https://apod.nasa.gov/', 'https://img.youtube.com/')):
             return await nasa.handle(route)
         if drive and url.startswith('https://accounts.google.com/gsi/client'):
@@ -176,8 +191,10 @@ async def routes(page, iss='block', drive=None, nasa=None):
         return await route.abort()
     await page.route('**/*', handle)
 
-async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None, block=(), nasa=None):
+async def fresh(browser, w=1400, h=900, iss='block', init=None, drive=None, block=(), nasa=None, hf=None):
     ctx = await browser.new_context(viewport={'width': w, 'height': h})
+    await ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(ORIGIN) else r.abort())   # workers: own site only...
+    await ctx.route('https://huggingface.co/**', (hf or FakeHF(down=True)).handle)                     # ...and the model, if a test serves it
     page = await ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -721,6 +738,90 @@ async def main():
         await page.click(note('Barlow lens')); await page.wait_for_timeout(300)
         serious = await axe_serious(page)
         record('Accessibility', 'axe WCAG 2.2 AA, suggestion card and Inbox, dark theme', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await ctx.close()
+
+        # ---------- AI search on the device (v2 milestone 11) ----------
+        AI_READY = "() => document.querySelector('#aibox')?.textContent.includes('understood')"
+        async def ai_wait(page, t=60000):
+            await page.wait_for_function(AI_READY, timeout=t)
+        async def meaning(page, q):
+            await page.click('#pane h1'); await page.keyboard.press('Control+Shift+F'); await page.wait_for_timeout(150)
+            await page.keyboard.type(q); await page.wait_for_timeout(1200)
+            got = await page.evaluate("""() => { const out = []; let g = ''; for (const li of document.querySelectorAll('.pal-list > li')) {
+                if (li.classList.contains('pal-group')) g = li.textContent; else if (g === 'By meaning') out.push(li.querySelector('.pal-label').textContent); } return out; }""")
+            await page.keyboard.press('Escape'); return got
+        hf = FakeHF()
+        reqs = []
+        ctx, page, errors = await fresh(b, hf=hf)
+        ctx.on('request', lambda r: reqs.append(r.url))
+        await page.evaluate(SEED, LIB); await page.reload(); await page.wait_for_timeout(1000)
+        box = await page.inner_text('#aibox')
+        lazy = not any('/assets/ai-' in u or '/assets/worker-' in u or '/ort/' in u for u in reqs) and not hf.requests
+        await page.click('#pane h1'); await page.keyboard.press('Control+Shift+F'); await page.keyboard.type('zzzz'); await page.wait_for_timeout(500)
+        offer = await page.locator('.pal-list [role=option]:has-text("Turn on AI search")').count() == 1
+        await page.keyboard.press('Escape')
+        record('AI search', 'Off until asked for: no model or AI code is downloaded, and search offers to turn it on', 'off' in box and lazy and offer, box)
+        asked = []
+        page.on('dialog', lambda d: (asked.append(d.message), asyncio.ensure_future(d.accept())))
+        await page.click('#aibox [data-ai=on]')
+        try: await ai_wait(page); ready = True
+        except Exception: ready = False
+        files = sorted({u.split('/resolve/main/')[-1] for m, u, d in hf.requests})
+        consent = bool(asked) and '23 MB' in asked[0] and 'never sent' in asked[0]
+        engine = any(u.startswith(ORIGIN) and u.endswith('/ort/ort-wasm-simd-threaded.asyncify.wasm') for u in reqs)
+        record('AI search', 'Turning it on asks first (sizes, privacy), downloads the model once and reads every note', ready and consent and engine
+               and files == ['config.json', 'onnx/model_quantized.onnx', 'tokenizer.json', 'tokenizer_config.json'] and '11 notes' in await page.inner_text('#aibox'),
+               (await page.inner_text('#aibox'))[:120] + ' ' + json.dumps(files))
+        record('Security', 'AI search sends nothing: only GET requests for the model files; the engine comes from this site, not a CDN',
+               all(m == 'GET' and not d for m, u, d in hf.requests) and not any('onnxruntime' in u and not u.startswith(ORIGIN) for u in reqs) and hf.requests)
+        # The stand-in model knows topics, not details (the real model is checked by `make ai-check`), and none of
+        # these questions contains all its words in any note, so every hit is by meaning.
+        planet, crew = await meaning(page, 'rings titan phobos'), await meaning(page, 'astronauts rocket capsule')
+        PLANETS, SPACE = {'Mars', 'Venus', 'Jupiter'}, {'ISS', 'Chandrayaan-3', 'Artemis II', 'Gaganyaan'}
+        record('AI search', 'Search finds notes by meaning, not only words: a planet question finds planets, a spaceflight one finds missions',
+               len(planet) >= 3 and set(planet[:3]) <= PLANETS and len(crew) >= 3 and set(crew[:3]) <= SPACE, json.dumps([planet[:4], crew[:4]]))
+        serious = await axe_serious(page)
+        await page.click('#pane h1'); await page.keyboard.press('Control+Shift+F'); await page.keyboard.type('moons'); await page.wait_for_timeout(1200)
+        serious += await axe_serious(page); await page.keyboard.press('Escape')
+        record('Accessibility', 'axe WCAG 2.2 AA, AI search box and the search with "By meaning" results', not serious, json.dumps(serious)[:300] if serious else 'no violations')
+        await page.click(note('Mars')); await page.wait_for_timeout(400)
+        rel = await page.locator('#pane .related a.wl').all_inner_texts()
+        record('AI search', 'Each note lists related notes by meaning (ones it is not already linked with)', bool(rel) and set(rel) <= {'Venus', 'Jupiter', 'Saturn'}, json.dumps(rel))
+        await page.click(note('Groceries')); await page.click('#pane [data-act=edit]'); await fill_body(page, 'Clean the telescope mirror and check the eyepiece.'); await page.keyboard.press('Control+s')
+        await page.wait_for_timeout(2600); await ai_wait(page)
+        record('AI search', 'An edited note is read again: after an edit it is found by its new meaning', 'Groceries' in await meaning(page, 'lens aperture magnification'))
+        before = len(hf.requests)
+        await page.reload(); await page.wait_for_timeout(1000)
+        try: await ai_wait(page, 30000); back = True
+        except Exception: back = False
+        record('AI search', 'Next visit: it turns itself back on from the browser\'s copy, with no new download', back and len(hf.requests) == before, f'{len(hf.requests) - before} model requests')
+        await page.click('#aibox [data-ai=forget]'); await page.wait_for_timeout(1200)
+        left = await page.evaluate("async () => [(await caches.keys()).includes('transformers-cache'), (await indexedDB.databases()).some(d => d.name === 'astronotes-ai'), localStorage.getItem('astronotes.ai')]")
+        record('AI search', '"Turn off and remove" deletes the model and every stored vector from the browser', left == [False, False, '"off"'] and 'off' in await page.inner_text('#aibox'), json.dumps(left))
+        record('AI search', 'No script errors with AI search', not errors, '; '.join(errors)[:200])
+        await ctx.close()
+        ctx, page, errors = await fresh(b, hf=FakeHF(down=True), init="localStorage.setItem('astronotes.ai', JSON.stringify('on'))")
+        await page.wait_for_timeout(4000)
+        msg = await page.inner_text('#aibox')
+        await page.click('#pane h1'); await page.keyboard.press('Control+Shift+F'); await page.keyboard.type('Mars'); await page.wait_for_timeout(600)
+        words_ok = await page.locator('.pal-list [role=option]').count() >= 1
+        record('Resilience', 'Model unreachable: AI search says it could not start (Try again); ordinary search keeps working', 'could not start' in msg and 'Try again' in msg and words_ok and not errors, msg[:120])
+        await ctx.close()
+
+        # ---------- release 2.0 (v2 milestone 12) ----------
+        ctx, page, errors = await fresh(b)
+        await page.wait_for_timeout(1600)
+        newcomer = await page.is_hidden('#toast') or "What's new" not in await page.inner_text('#toast')
+        label = await page.inner_text('header .ver')
+        await ctx.close()
+        ctx, page, errors = await fresh(b, init="if (!sessionStorage.getItem('once')) { sessionStorage.setItem('once', 1); localStorage.setItem('astronotes.v1', JSON.stringify({ version: 1, notes: [{ id: 'old', title: 'From 1.x', body: 'kept', updated: 1700000000000 }] })); }")
+        await page.wait_for_timeout(1600)
+        shown = "What's new" in await page.inner_text('#toast') and 'AstroNotes 2.0' in await page.inner_text('#toast')
+        kept = await note_body(page, 'From 1.x') == 'kept'
+        await page.reload(); await page.wait_for_timeout(1600)
+        again = "What's new" in (await page.inner_text('#toast') if await page.is_visible('#toast') else '')
+        record('Release', 'Version 2.0: people with notes from before see "What\'s new" once; new visitors do not; old notes load unchanged',
+               label == 'v2.0' and newcomer and shown and not again and kept and not errors, f'label={label} newcomer={newcomer} shown={shown} again={again} kept={kept}')
         await ctx.close()
 
         # ---------- NASA: Sky today and Asteroids (v2 milestone 7) ----------
